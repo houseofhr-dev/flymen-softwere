@@ -1,0 +1,51 @@
+{% load static %}
+<!doctype html>
+<html lang="en" data-theme="{{ display_theme }}" data-size="{{ display_size }}">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Flymen Clothing — production, people and money, in one workspace.">
+  <title>Flymen Clothing · Workspace</title>
+  <link rel="icon" href="{% static 'studio/brand/logo.png' %}">
+  <link rel="stylesheet" href="{% static 'studio/app.css' %}">
+  <script src="{% static 'studio/planning.js' %}" defer></script>
+  {% if not staff_portal %}<script src="{% static 'studio/combobox.js' %}" defer></script><script src="{% static 'studio/accounts.js' %}" defer></script>{% endif %}
+  <script src="{% static 'studio/orders.js' %}" defer></script>
+  {% if staff_portal %}<script src="{% static 'studio/employee.js' %}" defer></script>{% else %}<script src="{% static 'studio/app.js' %}" defer></script>{% endif %}
+</head>
+<body data-today="{{ today }}">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="mobile-shade" id="mobile-shade"></div>
+  <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+    <a class="brand" href="#dashboard" aria-label="Flymen Clothing dashboard">
+      <span class="brand-symbol"><img src="{% static 'studio/brand/logo.png' %}" alt=""></span>
+      <span class="brand-word"><img src="{% static 'studio/brand/wordmark.png' %}" alt="Flymen"></span>
+    </a>
+
+    <nav id="navigation">
+      <a href="#dashboard" data-page="dashboard"><i data-icon="dashboard"></i>Dashboard</a>
+      {% if not staff_portal %}<a href="#accounts" data-page="accounts"><i data-icon="accounts"></i>Accounts</a>{% endif %}
+      <a href="#transactions" data-page="transactions"><i data-icon="transactions"></i>Transactions</a>
+      <a href="#orders" data-page="orders"><i data-icon="orders"></i>Orders <span id="order-count" class="nav-count">0</span></a>
+      {% if not staff_portal %}<a href="#staff" data-page="staff"><i data-icon="staff"></i>Staff</a>{% endif %}
+      <a href="#calendar" data-page="calendar"><i data-icon="calendar"></i>Calendar</a>
+    </nav>
+    <div class="sidebar-bottom">
+      {% if staff_portal %}<a href="#profile" data-page="profile"><i data-icon="staff"></i>Profile</a>{% else %}<a href="#settings" data-page="settings"><i data-icon="settings"></i>Settings</a>{% endif %}
+      <div class="sidebar-note"><span>Flymen · v0.1</span></div>
+    </div>
+  </aside>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="breadcrumb"><button id="menu-toggle" class="icon-button mobile-only" aria-label="Open navigation"><i data-icon="menu"></i></button><span>Workspace</span><span class="slash">/</span><strong id="breadcrumb-page">Overview</strong></div>
+      <div class="topbar-right"><span id="today-label"></span><span class="topbar-divider"></span><a class="profile-link" href="#profile" aria-label="Your profile"><span class="avatar" id="profile-avatar">{{ user.username|slice:':1'|upper }}</span><span class="user-name" id="profile-name">{{ user.username }}</span></a></div>
+    </header>
+    <main id="main" tabindex="-1"><div class="loading-state">Opening your workspace…</div></main>
+    <footer class="app-footer"><span>FLYMEN CLOTHING</span><span id="save-status">INR</span></footer>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"><div id="dialog-content"></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="flash-messages" hidden>{% for message in messages %}{{ message }}{% endfor %}</div>
+  {% csrf_token %}
+  <noscript><div class="noscript">Enable JavaScript to use the Flymen workspace.</div></noscript>
+</body>
+</html>

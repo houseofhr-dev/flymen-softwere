@@ -1,0 +1,182 @@
+"""Run manually against the separate /private/tmp/flymen-ui-qa.sqlite3 server on port 8001."""
+import os, sys, secrets, json
+from pathlib import Path
+from uuid import uuid4
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT))
+os.environ['DJANGO_SETTINGS_MODULE']='flymen.settings'
+os.environ['FLYMEN_DATABASE']='/private/tmp/flymen-ui-qa.sqlite3'
+import django
+django.setup()
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.utils import timezone
+from studio.models import Workspace, OwnerPreference, Account, Staff, Order, Transaction
+from playwright.sync_api import sync_playwright, expect
+suffix=secrets.token_hex(3)
+password=secrets.token_urlsafe(24)
+User=get_user_model()
+owner=User.objects.create_superuser('qa_admin_'+suffix,password=password)
+worker=User.objects.create_user('qa_worker_'+suffix,password=password)
+other=User.objects.create_user('qa_other_'+suffix,password=password)
+bank=Account.objects.create(name='QA Bank '+suffix,kind='company')
+staff=Staff.objects.create(account=Account.objects.create(name='QA Tailor '+suffix,kind='staff'),user=worker,role='Tailor',salary='22000')
+Staff.objects.create(account=Account.objects.create(name='QA Cutter '+suffix,kind='staff'),user=other,role='Cutter',salary='18000')
+customer=Account.objects.create(name='QA Buyer '+suffix,kind='customer')
+today=timezone.localdate().isoformat()
+order=Order.objects.create(title='Assigned tees '+suffix,customer=customer,quantity=20,unit_price='100',placed_on=today,due_on=today,status='stitching')
+order.assigned_staff.add(staff)
+Order.objects.create(title='Hidden job '+suffix,customer=customer,quantity=10,unit_price='200',placed_on=today,due_on=today)
+Transaction.objects.create(kind='payment',date=today,from_account=bank,to_account=staff.account,amount='2500',category='Salary')
+Workspace.objects.get_or_create(pk=1)
+OwnerPreference.objects.create(user=owner,theme='light',interface_size='small')
+owner_client=Client();owner_client.force_login(owner)
+other_client=Client();other_client.force_login(other)
+ART=ROOT/'artifacts';ART.mkdir(exist_ok=True)
+BASE='http://127.0.0.1:8001'
+def cookie(client):return {'name':'sessionid','value':client.cookies['sessionid'].value,'domain':'127.0.0.1','path':'/','httpOnly':True,'sameSite':'Lax'}
+with sync_playwright() as p:
+ browser=p.chromium.launch(headless=True,executable_path='/Applications/Google Chrome 2.app/Contents/MacOS/Google Chrome')
+ context=browser.new_context(viewport={'width':1440,'height':1000},reduced_motion='reduce')
+ context.add_cookies([cookie(owner_client)])
+ page=context.new_page();errors=[]
+ page.on('pageerror',lambda error:errors.append(str(error)))
+ page.goto(BASE+'/#accounts',wait_until='networkidle')
+ expect(page.get_by_role('heading',name='Accounts',exact=True)).to_be_visible()
+ assert page.locator('.workspace-label').count()==0
+ page.get_by_role('button',name='Add account',exact=True).click()
+ name='QA Print House '+suffix
+ page.get_by_label('Account name',exact=True).fill(name)
+ assert page.locator('#record-form select[name=kind]').count()==0
+ assert page.locator('#record-form input[name=category_name]').count()==0
+ page.get_by_role('button',name='Add / edit',exact=True).click()
+ expect(page.get_by_role('heading',name='Types',exact=True)).to_be_visible()
+ custom_type='Printing '+suffix
+ page.get_by_label('Type name',exact=True).fill(custom_type)
+ page.get_by_role('button',name='Add',exact=True).click()
+ expect(page.locator('.category-list')).to_contain_text(custom_type)
+ page.get_by_role('button',name='Back to account',exact=True).click()
+ expect(page.get_by_label('Account name',exact=True)).to_have_value(name)
+ expect(page.get_by_role('combobox',name='Type',exact=True)).to_have_value(custom_type)
+ page.get_by_role('combobox',name='Type',exact=True).fill('Print')
+ page.get_by_role('combobox',name='Type',exact=True).press('ArrowDown')
+ page.get_by_role('combobox',name='Type',exact=True).press('Enter')
+ assert page.locator('.prefix-input>span').inner_text()=='+91'
+ page.get_by_label('Phone',exact=True).fill('+91 98765 43210')
+ expect(page.get_by_label('Phone',exact=True)).to_have_value('9876543210')
+ def pin_route(route):
+  if route.request.url.endswith('560001'):
+   route.fulfill(status=503,content_type='application/json',body=json.dumps({'error':'Lookup unavailable. Enter the address manually.'}))
+  else:
+   route.fulfill(content_type='application/json',body=json.dumps({'localities':[{'locality':'Alpha Post','district':'Central Delhi','state':'Delhi'},{'locality':'Beta Post','district':'New Delhi','state':'Delhi'}]}))
+ page.route('**/api/pincode/?pin=*',pin_route)
+ page.get_by_label('PIN code',exact=True).fill('110001')
+ expect(page.locator('#pin-status')).to_contain_text('2 locations')
+ expect(page.get_by_label('District',exact=True)).to_have_value('')
+ page.get_by_role('combobox',name='Locality',exact=True).fill('Beta')
+ page.get_by_role('combobox',name='Locality',exact=True).press('ArrowDown')
+ page.get_by_role('combobox',name='Locality',exact=True).press('Enter')
+ expect(page.get_by_label('District',exact=True)).to_have_value('New Delhi')
+ page.get_by_label('Street / building',exact=True).fill('14 Factory Road')
+ page.get_by_label('Amount (₹)',exact=True).fill('-500.25')
+ page.get_by_label('Description',exact=True).fill('Earlier printing balance')
+ page.get_by_role('combobox',name='Type',exact=True).click()
+ page.screenshot(path=str(ART/'account-search-select.png'),full_page=True)
+ page.get_by_role('combobox',name='Type',exact=True).press('Escape')
+ page.get_by_role('button',name='Save changes',exact=True).click()
+ expect(page.locator('#dialog')).not_to_be_visible()
+ page.get_by_role('link',name=name,exact=True).click()
+ expect(page.get_by_role('heading',name=name,exact=True)).to_be_visible()
+ expect(page.locator('#main')).to_contain_text('+919876543210')
+ expect(page.locator('#main')).to_contain_text('Earlier printing balance')
+ page.screenshot(path=str(ART/'account-daybook.png'),full_page=True)
+ page.get_by_role('button',name='Edit',exact=True).click()
+ page.get_by_label('PIN code',exact=True).fill('560001')
+ expect(page.locator('#pin-status')).to_contain_text('Lookup unavailable')
+ expect(page.get_by_label('Street / building',exact=True)).to_have_value('14 Factory Road')
+ page.get_by_role('button',name='Cancel',exact=True).click()
+ page.locator('[data-page=transactions]').click()
+ expect(page.locator('#main')).to_contain_text('Earlier printing balance')
+ page.locator('[data-page=calendar]').click()
+ expect(page.locator('[data-action=calendar-scope][data-scope=company]')).to_have_attribute('aria-pressed','true')
+ def add_event(who,title,scope='company'):
+  who.get_by_role('button',name='Add event',exact=True).click()
+  who.get_by_label('Calendar',exact=True).select_option(scope)
+  who.get_by_label('Title',exact=True).fill(title)
+  who.get_by_role('button',name='Save changes',exact=True).click()
+  expect(who.locator('#dialog')).not_to_be_visible()
+ def add_note(who,title,scope='company'):
+  who.get_by_role('button',name='Add note',exact=True).click()
+  who.get_by_label('Calendar',exact=True).select_option(scope)
+  who.get_by_label('Title',exact=True).fill(title)
+  who.get_by_label('Note',exact=True).fill('Production instructions for the team.')
+  who.get_by_role('button',name='Save changes',exact=True).click()
+  expect(who.locator('#dialog')).not_to_be_visible()
+ add_event(page,'Owner shared '+suffix)
+ add_note(page,'Owner note '+suffix)
+ add_event(page,'Owner private '+suffix,'personal')
+ page.screenshot(path=str(ART/'company-calendar-owner.png'),full_page=True)
+ staff_context=browser.new_context(viewport={'width':1440,'height':1000})
+ staff_page=staff_context.new_page();staff_page.on('pageerror',lambda e:errors.append(str(e)))
+ staff_page.goto(BASE+'/login/',wait_until='networkidle')
+ staff_page.get_by_label('Username',exact=True).fill(worker.username)
+ staff_page.get_by_label('Password',exact=True).fill(password)
+ staff_page.get_by_role('button',name='Sign in',exact=True).click()
+ expect(staff_page.get_by_role('heading',name='Dashboard',exact=True)).to_be_visible()
+ assert staff_page.locator('[data-page=accounts]').count()==0
+ assert staff_page.locator('[data-page=settings]').count()==0
+ expect(staff_page.locator('#main')).to_contain_text('Assigned tees '+suffix)
+ expect(staff_page.locator('#main')).not_to_contain_text('Hidden job '+suffix)
+ staff_page.screenshot(path=str(ART/'staff-dashboard.png'),full_page=True)
+ staff_page.locator('[data-page=calendar]').click()
+ expect(staff_page.locator('#main')).to_contain_text('Owner shared '+suffix)
+ expect(staff_page.locator('#main')).to_contain_text('Owner note '+suffix)
+ expect(staff_page.locator('#main')).not_to_contain_text('Owner private '+suffix)
+ add_event(staff_page,'Staff shared '+suffix)
+ add_note(staff_page,'Staff note '+suffix)
+ add_event(staff_page,'Staff private '+suffix,'personal')
+ # A refresh updates an already-open owner view, without reloading the application.
+ page.get_by_role('button',name='Refresh',exact=True).click()
+ expect(page.locator('#main')).to_contain_text('Staff shared '+suffix)
+ expect(page.locator('#main')).to_contain_text('Staff note '+suffix)
+ expect(page.locator('#main')).not_to_contain_text('Staff private '+suffix)
+ staff_page.get_by_role('button',name='Edit event Staff shared '+suffix,exact=True).click()
+ staff_page.get_by_label('Title',exact=True).fill('Staff shared edited '+suffix)
+ staff_page.get_by_role('button',name='Save changes',exact=True).click()
+ expect(staff_page.locator('#dialog')).not_to_be_visible()
+ staff_page.get_by_role('button',name='Delete event Staff shared edited '+suffix,exact=True).click()
+ staff_page.locator('#confirm-action').click()
+ expect(staff_page.locator('#dialog')).not_to_be_visible()
+ staff_page.locator('.staff-recycle summary').click()
+ binrow=staff_page.locator('.staff-recycle .bin-item').filter(has_text='Staff shared edited '+suffix)
+ expect(binrow).to_contain_text(worker.username)
+ binrow.get_by_role('button',name='Restore',exact=True).click()
+ expect(staff_page.locator('.agenda-body')).to_contain_text('Staff shared edited '+suffix)
+ for control,filename in [('export-calendar','company-calendar.pdf'),('export-notices','company-noticeboard.pdf')]:
+  with staff_page.expect_download() as download:
+   staff_page.locator('[data-action='+control+']').click()
+  download.value.save_as(str(ART/filename))
+ staff_page.locator('[data-page=profile]').click()
+ expect(staff_page.locator('.panel.profile-card')).to_be_visible()
+ with staff_page.expect_download() as download:staff_page.get_by_role('link',name='Export PDF',exact=True).click()
+ download.value.save_as(str(ART/'staff-profile.pdf'))
+ staff_page.locator('[data-action=appearance][data-key=theme][data-value=dark]').click()
+ expect(staff_page.locator('html')).to_have_attribute('data-theme','dark')
+ staff_page.locator('[data-action=appearance][data-key=interface_size][data-value=large]').click()
+ expect(staff_page.locator('html')).to_have_attribute('data-size','large')
+ staff_page.set_viewport_size({'width':390,'height':844})
+ staff_page.screenshot(path=str(ART/'staff-profile-mobile-dark.png'),full_page=True)
+ assert staff_page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+ staff_page.goto(BASE+'/#calendar',wait_until='networkidle')
+ staff_page.screenshot(path=str(ART/'company-calendar-mobile-dark.png'),full_page=True)
+ assert staff_page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+ # Owner account modal at narrow width, including its styled option list.
+ page.set_viewport_size({'width':390,'height':844})
+ page.goto(BASE+'/#accounts',wait_until='networkidle')
+ page.get_by_role('button',name='Add account',exact=True).click()
+ page.get_by_role('combobox',name='Type',exact=True).click()
+ page.screenshot(path=str(ART/'account-form-mobile.png'),full_page=True)
+ assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+ assert not errors,errors
+ print('PASS: account type picker/management, phone prefix, automatic PIN/locality selection, ledger, owner/staff sharing, personal privacy, events/recycle, PDF downloads, dark/large/mobile; no JavaScript errors.')
+ browser.close()

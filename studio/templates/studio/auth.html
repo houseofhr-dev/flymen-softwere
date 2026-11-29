@@ -1,0 +1,28 @@
+{% load static %}
+<!doctype html>
+<html lang="en" data-theme="{{ display_theme }}" data-size="{{ display_size }}">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% if setup %}Set up{% elif password_change %}Change password{% else %}Sign in{% endif %} · Flymen Clothing</title>
+  <link rel="icon" href="{% static 'studio/brand/logo.png' %}">
+  <link rel="stylesheet" href="{% static 'studio/app.css' %}">
+</head>
+<body class="auth-body">
+  <main class="auth-main">
+    <div class="auth-form-wrap">
+      <div class="auth-wordmark"><img src="{% static 'studio/brand/wordmark.png' %}" alt="Flymen Clothing"></div>
+      <h2>{% if setup %}Create owner{% elif password_change %}Change password{% else %}Sign in{% endif %}</h2>
+      <form method="post" class="auth-form">
+        {% csrf_token %}
+        {{ form.non_field_errors }}
+        {% for field in form %}
+          <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
+        {% endfor %}
+        {% if setup or password_change %}<p class="help-text">Use a strong password with at least 8 characters.</p>{% endif %}
+        <button class="button primary full-width" type="submit">{% if setup %}Create owner{% elif password_change %}Save password{% else %}Sign in{% endif %}</button>
+      </form>
+      {% if password_change %}<a class="text-link" href="/#profile">Back to profile</a>{% endif %}
+    </div>
+  </main>
+</body>
+</html>

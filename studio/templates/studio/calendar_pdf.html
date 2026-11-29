@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="author" content="Flymen Clothing">
+  <title>Flymen Clothing · Calendar · {{ month_title }}</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 14mm 14mm 17mm;
+      @bottom-left { content: "FLYMEN CLOTHING · {{ month_title }}"; font: 7pt sans-serif; color: #777; }
+      @bottom-right { content: counter(page) " / " counter(pages); font: 7pt sans-serif; color: #777; }
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; color: #191919; background: #fff; font-family: "Helvetica Neue", Arial, sans-serif; font-size: 9pt; }
+    h1, h2, p { margin: 0; }
+    .masthead { display: flex; align-items: center; justify-content: space-between; border-bottom: .5pt solid #dedede; padding-bottom: 5mm; margin-bottom: 7mm; }
+    .brand { display: flex; gap: 2.5mm; align-items: center; }
+    .symbol { position: relative; overflow: hidden; width: 7mm; height: 7.5mm; }
+    .symbol img { position: absolute; width: 9mm; left: -1.5mm; top: -1mm; }
+    .wordmark { position: relative; overflow: hidden; width: 29mm; height: 5.5mm; }
+    .wordmark img { position: absolute; width: 35.5mm; left: -3.25mm; top: -4mm; }
+    .eyebrow { font-size: 7pt; letter-spacing: 1pt; color: #777; }
+    .heading { margin-bottom: 6mm; }
+    h1 { font-size: 21pt; font-weight: 600; letter-spacing: -.6pt; }
+    .subtitle { color: #777; font-size: 8pt; margin-top: 2.5mm; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .calendar th { background: #fafafa; color: #666; border: .5pt solid #dedede; height: 8mm; padding: 2mm; text-align: left; font-weight: 500; font-size: 8pt; }
+    .calendar td { border: .5pt solid #dedede; height: {{ cell_height }}mm; vertical-align: top; padding: 2.5mm 1.8mm; }
+    .calendar td.outside { background: #fcfcfc; }
+    .day { display: inline-block; font-size: 10pt; line-height: 6mm; text-align: center; width: 6mm; height: 6mm; margin-bottom: 1mm; }
+    .today .day { background: #191919; color: white; border-radius: 50%; }
+    .preview { margin-top: 1.5mm; padding: 1mm; background: #f4f4f4; font-size: 6.5pt; line-height: 1.35; overflow-wrap: anywhere; height:4mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .preview.completed { color: #888; text-decoration: line-through; }
+    .more { margin: 1.5mm 1mm 0; color: #888; font-size: 6.5pt; }
+    .note { font-size: 7.5pt; color: #777; margin-top: 5mm; line-height: 1.7; }
+    .register { break-before: page; }
+    .register h2 { font-size: 16pt; font-weight: 500; }
+    .events { margin-top: 6mm; }
+    .events thead { display: table-header-group; }
+    .events th { text-align: left; font-weight: 500; background: #f7f7f7; font-size: 7pt; color: #666; padding: 3mm 2.5mm; border: .5pt solid #dedede; }
+    .events td { vertical-align: top; padding: 3.5mm 2.5mm; border: .5pt solid #dedede; font-size: 8pt; line-height: 1.5; overflow-wrap: anywhere; }
+    .events tr { break-inside: avoid; }
+    .event-title { font-weight: 500; }
+    .context { color: #777; font-size: 7pt; margin-top: 1.5mm; }
+    .event-notes { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 7.5pt; color: #666; margin-top: 2mm; }
+    .events .completed .event-title { color: #777; }
+    .date-day { font-weight: 500; font-size: 10pt; }
+    .date-weekday { font-size: 7pt; color: #888; margin-top: 1mm; }
+  </style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><div class="symbol"><img src="{{ symbol }}" alt=""></div><div class="wordmark"><img src="{{ wordmark }}" alt="Flymen"></div></div>
+    <span class="eyebrow">{{ scope|upper }} / CALENDAR</span>
+  </header>
+  <div class="heading"><h1>{{ month_title }}</h1><p class="subtitle">{{ event_count }} event{{ event_count|pluralize }} · {{ order_count }} order deliver{{ order_count|pluralize:'y,ies' }}</p></div>
+  <table class="calendar" aria-label="{{ month_title }}">
+    <thead><tr>{% for day in weekdays %}<th>{{ day }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for week in weeks %}<tr>{% for cell in week %}<td class="{% if not cell.day %}outside{% elif cell.today %}today{% endif %}">{% if cell.day %}<span class="day">{{ cell.day }}</span>{% for entry in cell.preview %}<p class="preview {% if entry.completed %}completed{% endif %}">{{ entry.title|truncatechars:38 }}</p>{% endfor %}{% if cell.more %}<p class="more">+{{ cell.more }} more</p>{% endif %}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table>
+  <p class="note">{% if entries %}Full details on the following pages.{% else %}No events or order deliveries this month.{% endif %}<br>Generated {{ generated }}</p>
+  {% if entries %}
+  <section class="register">
+    <h2>Events & deliveries</h2><p class="subtitle">{{ month_title }}</p>
+    <table class="events">
+      <colgroup><col style="width:13%"><col style="width:53%"><col style="width:17%"><col style="width:17%"></colgroup>
+      <thead><tr><th>Date</th><th>Event</th><th>Type</th><th>Status</th></tr></thead>
+      <tbody>{% for entry in entries %}<tr class="{% if entry.completed %}completed{% endif %}"><td><p class="date-day">{{ entry.date|date:'d M' }}</p><p class="date-weekday">{{ entry.date|date:'D' }}</p></td><td><p class="event-title">{{ entry.title }}</p><p class="context">By {{ entry.created_by }}{% if entry.updated_by %} · Updated by {{ entry.updated_by }}{% endif %}</p>{% if entry.context %}<p class="context">{{ entry.context }}</p>{% endif %}{% if entry.notes %}<p class="event-notes">{{ entry.notes }}</p>{% endif %}</td><td>{{ entry.kind }}</td><td>{{ entry.status }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </section>
+  {% endif %}
+</body>
+</html>

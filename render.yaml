@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: flymen-clothing
+    runtime: docker
+    region: ohio
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz/
+    envVars:
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: FLYMEN_ALLOW_SETUP
+        value: "0"
+      - key: DATABASE_URL
+        sync: false
+      - key: MEDIA_BACKEND
+        value: s3
+      - key: AWS_ENDPOINT_URL_S3
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_STORAGE_BUCKET_NAME
+        value: flyman-media
+      - key: AWS_REGION
+        value: us-east-2
