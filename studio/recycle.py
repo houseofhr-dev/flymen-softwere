@@ -10,6 +10,9 @@ def deletion_reason(item):
         return 'Move this record to the recycle bin first.'
     account = item.account if isinstance(item, Staff) else item if isinstance(item, Account) else None
     if account:
+        staff = item if isinstance(item, Staff) else getattr(account, 'staff_profile', None)
+        if staff and staff.commissions.exists():
+            return 'Linked commission history. Restore this staff account to use it again.'
         if not account.archived:
             return 'Move the linked account to the recycle bin first.'
         if account.orders.exists() or account.incoming.exists() or account.outgoing.exists() or account.opening_entries.exists():

@@ -56,7 +56,8 @@
     return heading('Dashboard','',monthInput())+`<section class="stats" aria-label="Your overview">${stat('Received',money(s.received),monthText(selectedMonth),'transactions')}${stat('Monthly salary',money(s.salary),'Reference','wallet')}${stat('Assigned orders',s.active_orders,'In production','orders')}${stat('Reminders',s.events,'This month','calendar')}</section><section class="panel staff-section"><div class="panel-head"><h2>Your orders</h2><a class="text-link" href="#orders">View all</a></div>${ordersTable(state.orders.filter(o=>o.status!=='delivered').slice(0,5))}</section><section class="panel"><div class="panel-head"><h2>Recent payments</h2><a class="text-link" href="#transactions">View all</a></div>${paymentsTable(state.transactions.slice(0,5))}</section>`;
   }
   function ordersPage(){const id=location.hash.split('/')[1];return id?orderUI.detail(id):orderUI.list();}
-  function transactionsPage(){return heading('Transactions','',monthInput())+`<div class="toolbar">${search('Search your payments…')}</div><section class="panel">${paymentsTable(state.transactions.filter(t=>t.date.startsWith(selectedMonth)&&matches(t,['number','category','reference','order_number'])))}</section>`;}
+  function transactionsPage(){const commissions=(state.commissions||[]).filter(c=>c.date.startsWith(selectedMonth));return heading('Transactions','',monthInput())+`<div class="toolbar">${search('Search your payments…')}</div><section class="panel">${paymentsTable(state.transactions.filter(t=>t.date.startsWith(selectedMonth)&&matches(t,['number','category','reference','order_number'])))}</section>${commissions.length?`<section class="panel staff-section"><div class="panel-head"><h2>Commission earned</h2></div><div class="table-wrap"><table><thead><tr><th>Product / bill</th><th>Pieces</th><th class="numeric">Commission</th></tr></thead><tbody>${commissions.map(c=>`<tr class="${c.void?'reversed':''}"><td>${esc(c.product)}<div class="secondary">${esc(c.bill)} · ${esc(c.order)}${c.void?' · Reversed':''}</div></td><td>${c.quantity} × ${money(c.rate)}</td><td class="numeric">${money(c.amount)}</td></tr>`).join('')}</tbody></table></div><p class="account-book-note">Earned commission is payable to you. Cash payments appear separately above.</p></section>`:''}`;}
+
   function profilePage(){
     const p=state.profile,pref=state.preferences;
     const choice=(key,values)=>`<div class="segmented" role="group" aria-label="${key==='theme'?'Theme':'Interface size'}">${values.map(v=>`<button type="button" data-action="appearance" data-key="${key}" data-value="${v}" aria-pressed="${pref[key]===v}">${label(v)}</button>`).join('')}</div>`;
@@ -71,7 +72,7 @@
   const pages={dashboard,transactions:transactionsPage,orders:ordersPage,calendar:calendarPage,profile:profilePage};
   function render(){
     const requested=(location.hash.slice(1)||'dashboard').split('/')[0];currentPage=pages[requested]?requested:'dashboard';
-    applyAppearance(state.preferences);main.innerHTML=pages[currentPage]();
+    applyAppearance(state.preferences);main.innerHTML=pages[currentPage]();orderUI.mount();
     $$('[data-page]').forEach(a=>{const active=a.dataset.page===currentPage;a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
     $('#breadcrumb-page').textContent=label(currentPage);$('#order-count').textContent=state.summary.active_orders;
     $('#profile-name').textContent=state.profile.name;$('#profile-avatar').textContent=initial(state.profile.name);
@@ -160,7 +161,7 @@
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();const day=e.target.closest('[data-action="select-day"]');if(e.key==='Enter'&&day){e.preventDefault();selectedDay=day.dataset.date;eventForm();}});
   $('#today-label').textContent=dateText(document.body.dataset.today,{weekday:'short',year:'numeric'});
   let calendarRefreshBusy=false;
-  async function refreshSharedPlanning(){if(calendarRefreshBusy||!state||currentPage!=='calendar'||dialog.open||document.hidden)return;calendarRefreshBusy=true;try{await refresh(true);}catch(err){$('#save-status').textContent='Refresh to reconnect';}finally{calendarRefreshBusy=false;}}
+  async function refreshSharedPlanning(){if(calendarRefreshBusy||!state||!['calendar','orders','transactions'].includes(currentPage)||dialog.open||document.querySelector('#cutting-product-form,#transaction-entry-form,#transaction-close-form')||document.hidden)return;calendarRefreshBusy=true;try{await refresh(true);}catch(err){$('#save-status').textContent='Refresh to reconnect';}finally{calendarRefreshBusy=false;}}
   window.addEventListener('focus',refreshSharedPlanning);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSharedPlanning();});
   setInterval(refreshSharedPlanning,15000);

@@ -19,7 +19,7 @@ def member(user):
 
 
 def visible_orders(staff):
-    return staff.assigned_orders.exclude(status__in=['draft', 'cancelled']).select_related('customer', 'current_stage').prefetch_related('stages__definition', 'files', 'assigned_staff__account')
+    return staff.assigned_orders.exclude(status__in=['draft', 'cancelled']).select_related('customer', 'current_stage').prefetch_related('stages__definition', 'files', 'assigned_staff__account', 'cutting_books', 'bills')
 
 
 def snapshot(user, month=None):
@@ -33,7 +33,7 @@ def snapshot(user, month=None):
     transactions = []
     for row in rows:
         incoming = row.to_account_id == staff.account_id
-        if incoming and not row.void and row.date.strftime('%Y-%m') == selected:
+        if incoming and row.affect_to and not row.void and row.date.strftime('%Y-%m') == selected:
             received += row.amount
         transactions.append({'id': row.pk, 'number': row.number, 'date': row.date, 'amount': fixed(row.amount),
             'direction': 'received' if incoming else 'paid', 'category': row.category, 'reference': row.reference,
@@ -42,6 +42,9 @@ def snapshot(user, month=None):
     from .planning import rows as planning_rows
     events = planning_rows(Event, user)
     from .orders import details
+    from .production import payment_options
+    from .models import BillCommission
+    commissions = list(BillCommission.objects.filter(staff=staff).select_related('bill__order'))
     return {
         'revision': workspace.revision, 'today': timezone.localdate().isoformat(), 'month': selected,
         'preferences': for_user(user),
@@ -52,6 +55,10 @@ def snapshot(user, month=None):
                     'assigned_names': [s.account.name for s in o.assigned_staff.all()], 'quantity': o.quantity, 'status': o.status, 'placed_on': o.placed_on,
                     'due_on': o.due_on, 'notes': o.notes} for o in orders],
         'transactions': transactions, 'events': events, 'notices': planning_rows(Notice, user),
+        'expense_accounts': payment_options(),
+        'commissions': [{'id': c.pk, 'bill': c.bill.number, 'order': c.bill.order.number, 'product': c.product_name,
+                         'date': c.bill.date, 'quantity': c.quantity, 'rate': fixed(c.rate), 'amount': fixed(c.amount),
+                         'void': c.bill.void, 'actor': c.bill.created_by} for c in commissions],
         'summary': {'received': fixed(received), 'active_orders': sum(o.status != 'delivered' for o in orders),
                     'salary': fixed(staff.salary), 'events': sum(not e['archived'] and not e['completed'] and str(e['date']).startswith(selected) for e in events)},
     }
@@ -59,6 +66,9 @@ def snapshot(user, month=None):
 
 def mutate(action, data, actor):
     staff = member(actor)
+    from .production import ACTIONS, mutate as production_mutate
+    if str(action).startswith(ACTIONS):
+        return production_mutate(action, data, actor)
     if action == 'preferences.save':
         return owner_mutate(action, data, actor=actor)
     if action == 'staff_profile.save':

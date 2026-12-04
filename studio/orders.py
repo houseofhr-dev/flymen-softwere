@@ -6,20 +6,21 @@ from .models import Order, StageDefinition, OrderStage, OrderFile, RecordChange
 
 
 def seed_stages(order, actor):
-    for definition in StageDefinition.objects.filter(archived=False):
-        if definition.code:
-            OrderStage.objects.get_or_create(order=order, definition=definition, defaults={
-                'position': definition.position, 'created_by': actor.username if actor else '',
-                'updated_by': actor.username if actor else '', 'updated_at': timezone.now()})
+    definitions = [d for d in StageDefinition.objects.filter(archived=False) if d.code or d.is_default]
+    for position, definition in enumerate(definitions, 1):
+        OrderStage.objects.get_or_create(order=order, definition=definition, defaults={
+            'position': position, 'created_by': actor.username if actor else '',
+            'updated_by': actor.username if actor else '', 'updated_at': timezone.now()})
 
 
 def details(order, staff=False):
     stages = list(order.stages.all())
     files = list(order.files.all())
-    return {'stage_name': order.current_stage.name if order.current_stage and order.status not in ('delivered', 'cancelled', 'ready', 'draft') else order.get_status_display(),
+    from .production import details as production_details
+    return {**production_details(order, staff), 'stage_name': order.current_stage.name if order.current_stage and order.status not in ('delivered', 'cancelled', 'ready', 'draft') else order.get_status_display(),
         'stages': [{'id': item.pk, 'definition': item.definition_id, 'name': item.definition.name,
                     'code': item.definition.code or '', 'position': item.position, 'state': item.state,
-                    'notes': '' if staff else item.notes, 'updated_by': item.updated_by, 'updated_at': item.updated_at}
+                    'notes': item.notes, 'updated_by': item.updated_by, 'updated_at': item.updated_at}
                    for item in stages],
         'files': [{'id': item.pk, 'name': item.name, 'kind': item.kind, 'size': item.size,
                    'uploaded_by': item.uploaded_by, 'uploaded_at': item.uploaded_at,
@@ -28,7 +29,7 @@ def details(order, staff=False):
 
 
 def catalogue():
-    return list(StageDefinition.objects.values('id', 'name', 'code', 'position', 'archived'))
+    return list(StageDefinition.objects.values('id', 'name', 'code', 'position', 'archived', 'is_default'))
 
 
 def change_log(order, actor, action, message):
@@ -68,10 +69,16 @@ def mutate(action, data, actor):
             item.position = int(data.get('position', item.position))
         except (ValueError, TypeError):
             raise ValidationError('Use a whole number for the stage position.')
-        if not 0 <= item.position <= 999:
-            raise ValidationError('Use a stage position between 0 and 999.')
+        if not 1 <= item.position <= 999:
+            raise ValidationError('Use a stage position between 1 and 999.')
+        item.is_default = data.get('is_default', item.is_default) in (True, 'true', 'on', '1')
         item.full_clean()
         item.save()
+        definitions = list(StageDefinition.objects.exclude(pk=item.pk))
+        definitions.insert(min(item.position - 1, len(definitions)), item)
+        for index, definition in enumerate(definitions, 1):
+            definition.position = index
+        StageDefinition.objects.bulk_update(definitions, ['position'])
         return f'Stage saved · {name}'
     if action == 'order_file.delete':
         item = record(OrderFile, data.get('id'))
@@ -90,6 +97,8 @@ def mutate(action, data, actor):
             raise ValidationError('This stage is already in the order.')
         item = OrderStage.objects.create(order=order, definition=definition, position=definition.position,
             created_by=actor.username, updated_by=actor.username, updated_at=timezone.now())
+        from .production import reorder
+        reorder(order, item, data.get('position', order.stages.count()))
         message = f'Stage added · {order.number} · {definition.name}'
     elif action in ('order_stage.save', 'order_stage.delete'):
         item = record(OrderStage, data.get('id'))
@@ -99,11 +108,16 @@ def mutate(action, data, actor):
                 raise ValidationError('Built-in stages stay with the order.')
             if item.state != 'pending':
                 raise ValidationError('Reset this stage to Pending before removing it.')
+            if item.expenses.exists() or item.quantity_changes.exists():
+                raise ValidationError('A stage with expense or quantity history cannot be removed.')
             if order.current_stage_id == item.definition_id:
                 order.current_stage = None
                 order.save(update_fields=['current_stage'])
             message = f'Stage removed · {order.number} · {item.definition.name}'
             item.delete()
+            for position, remaining in enumerate(order.stages.all(), 1):
+                remaining.position = position
+                remaining.save(update_fields=['position'])
         else:
             state = data.get('state', item.state)
             notes = str(data.get('notes', item.notes)).strip()
@@ -111,23 +125,9 @@ def mutate(action, data, actor):
                 raise ValidationError('Choose a valid stage status and use notes of up to 3,000 characters.')
             if order.status in ('cancelled', 'delivered'):
                 raise ValidationError('Reopen the order before changing its stages.')
-            if state == 'active':
-                # Only one stage is marked in progress; completed stages retain their result.
-                OrderStage.objects.filter(order=order, state='active').exclude(pk=item.pk).update(
-                    state='pending', updated_by=actor.username, updated_at=timezone.now())
-                order.current_stage = item.definition
-                if item.definition.code in ('cutting', 'costing', 'billing'):
-                    order.status = item.definition.code
-                else:
-                    order.status = 'confirmed'
-                order.save(update_fields=['current_stage', 'status'])
-            elif order.current_stage_id == item.definition_id and state == 'pending':
-                order.current_stage = None
-                order.status = 'confirmed'
-                order.save(update_fields=['current_stage', 'status'])
-            item.state, item.notes = state, notes
-            item.updated_by, item.updated_at = actor.username, timezone.now()
-            item.save(update_fields=['state', 'notes', 'updated_by', 'updated_at'])
+            from .production import set_stage
+            item.notes = notes
+            set_stage(order, item, state, actor)
             message = f'Stage updated · {order.number} · {item.definition.name} · {item.get_state_display()}'
     else:
         raise ValidationError('Unknown order action.')

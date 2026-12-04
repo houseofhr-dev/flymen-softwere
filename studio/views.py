@@ -202,6 +202,8 @@ def export_transactions(request):
     from .accounts import opening_rows
     for row in opening_rows(Account.objects.prefetch_related('opening_entries')):
         writer.writerow([safe_csv(v) for v in ['OB-' + row['id'], row['date'], 'Opening balance / non-cash', row['account_name'], '', row['amount'], 'Opening balance', '', '', 'Non-cash', row['description'] + ' · ' + row['actor']]])
+    for row in snapshot(user=request.user)['journal_entries']:
+        writer.writerow([safe_csv(v) for v in [row['number'], row['date'], row['kind'] + ' / non-cash', row['from_name'], row['to_name'], row['amount'], row['category'], row['order_number'], '', 'Reversed' if row['void'] else 'Non-cash', row['void_reason'] or row['actor']]])
     return response
 
 
@@ -252,9 +254,10 @@ def export_staff(request):
 @require_GET
 @owners_only
 def backup(request):
+    from .models import CuttingBook, QuantityChange, OrderBill, BillCommission, FabricColor, TransactionTag, TransactionRevision, DaybookHidden, BillAdjustment
     with transaction.atomic():
         records = []
-        for model in (Workspace, AccountCategory, Account, OpeningEntry, Staff, StageDefinition, Order, OrderStage, OrderFile, Transaction, Event, Notice, RecordChange, Activity):
+        for model in (Workspace, AccountCategory, Account, OpeningEntry, Staff, StageDefinition, Order, OrderStage, OrderFile, FabricColor, CuttingBook, QuantityChange, OrderBill, BillCommission, TransactionTag, Transaction, TransactionRevision, DaybookHidden, BillAdjustment, Event, Notice, RecordChange, Activity):
             records.extend(model.objects.filter(owner__isnull=True) if model in (Event, Notice, RecordChange) else model.objects.all())
         data = json.loads(serializers.serialize('json', records))
         for record in data:

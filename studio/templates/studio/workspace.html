@@ -8,7 +8,11 @@
   <link rel="icon" href="{% static 'studio/brand/logo.png' %}">
   <link rel="stylesheet" href="{% static 'studio/app.css' %}">
   <script src="{% static 'studio/planning.js' %}" defer></script>
-  {% if not staff_portal %}<script src="{% static 'studio/combobox.js' %}" defer></script><script src="{% static 'studio/accounts.js' %}" defer></script>{% endif %}
+  <script src="{% static 'studio/combobox.js' %}" defer></script>
+  {% if not staff_portal %}<script src="{% static 'studio/accounts.js' %}" defer></script>{% endif %}
+  <script src="{% static 'studio/production.js' %}" defer></script>
+  <script src="{% static 'studio/cutting.js' %}" defer></script>
+  <script src="{% static 'studio/transactions.js' %}" defer></script>
   <script src="{% static 'studio/orders.js' %}" defer></script>
   {% if staff_portal %}<script src="{% static 'studio/employee.js' %}" defer></script>{% else %}<script src="{% static 'studio/app.js' %}" defer></script>{% endif %}
 </head>

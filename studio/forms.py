@@ -81,9 +81,8 @@ class TransactionForm(forms.ModelForm):
                 raise forms.ValidationError('Choose two different accounts.')
             if source.archived or target.archived:
                 raise forms.ValidationError('Restore the account from the recycle bin first.')
-            expected = {'receipt': (False, True), 'payment': (True, False), 'transfer': (True, True)}
-            if kind in expected and (source.kind == 'company', target.kind == 'company') != expected[kind]:
-                raise forms.ValidationError('Receipts go into a company account, payments go out, and transfers move between company accounts.')
+            if kind == 'transfer' and (source.kind != 'company' or target.kind != 'company'):
+                raise forms.ValidationError('Transfers move between company accounts.')
         order = values.get('order')
         if order:
             if not order.posted:

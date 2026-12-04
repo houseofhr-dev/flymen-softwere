@@ -98,7 +98,7 @@ class WorkspaceTests(TestCase):
 
     def test_invalid_money_and_direction_are_atomic(self):
         for values in [{'amount': '-1'}, {'amount': '0'}, {'amount': '1.001'}, {'amount': 'NaN'},
-                       {'to_account': self.customer.pk}, {'kind': 'payment'}, {'kind': 'transfer'}]:
+                       {'to_account': self.customer.pk}, {'kind': 'transfer'}]:
             self.assertEqual(self.payment(**values).status_code, 400, values)
         self.assertEqual(Transaction.objects.count(), 0)
         self.assertEqual(Workspace.objects.get(pk=1).revision, 0)

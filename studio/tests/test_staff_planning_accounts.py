@@ -85,8 +85,11 @@ class StaffPlanningAccountTests(TestCase):
         state = self.client.get('/api/staff/state/?month=2026-11').json()
         self.assertEqual([o['id'] for o in state['orders']], [self.assigned.pk])
         self.assertEqual(state['summary']['received'], '250.00')
-        for text in ('Secret payment', '30000', 'unit_price', 'accounts', 'Private unassigned job'):
+        for text in ('Secret payment', '30000', 'unit_price', 'Private unassigned job'):
             self.assertNotIn(text, json.dumps(state))
+        self.assertNotIn('accounts', state)
+        for choices in state['expense_accounts'].values():
+            self.assertTrue(all(set(row) == {'id', 'name'} for row in choices))
         for url in ('/api/state/', '/export/backup/', '/export/transactions/'):
             self.assertEqual(self.client.get(url).status_code, 403)
         self.assertEqual(self.post('account.save', {}, staff=True).status_code, 403)

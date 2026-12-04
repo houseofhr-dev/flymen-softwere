@@ -49,7 +49,7 @@
   function stat(title,value,note,symbol){return `<div class="stat"><div class="stat-label">${title}${icon(symbol)}</div><div class="stat-value">${esc(value)}</div><div class="stat-note">${note}</div></div>`;}
   function transactionTable(rows, compact=false){
     if(!rows.length)return empty('No transactions','Record your first transaction.','new-transaction','Add transaction','transactions');
-    return `<div class="table-wrap"><table><thead><tr><th>Transaction</th><th>Date</th><th>Account</th>${!compact?'<th>Category</th>':''}<th>Type</th><th class="numeric">Amount</th><th></th></tr></thead><tbody>${rows.map(t=>t.non_cash?`<tr><td><button class="table-title" data-action="view-opening" data-id="${esc(t.id)}">${esc(t.category)}</button><div class="secondary">${esc(t.number)} · ${esc(t.actor)}</div></td><td>${dateText(t.date)}</td><td>${esc(t.from_name)}</td>${!compact?'<td>Opening balance</td>':''}<td><span class="badge">Non-cash</span></td><td class="numeric">${money(t.amount)}</td><td></td></tr>`:`<tr><td><button class="table-title" data-action="view-transaction" data-id="${t.id}">${esc(t.category)}</button><div class="secondary">${t.number}${t.order_number?' · '+t.order_number:''}</div></td><td>${dateText(t.date)}</td><td><strong>${esc(t.kind==='receipt'?t.from_name:t.to_name)}</strong><div class="secondary">${esc(t.kind==='receipt'?t.to_name:t.from_name)}</div></td>${!compact?`<td>${esc(t.category)}</td>`:''}<td><span class="badge ${t.void?'outline':''}">${t.void?'Reversed':label(t.kind)}</span></td><td class="numeric ${t.void?'reversed':''}">${t.kind==='receipt'?'+':t.kind==='payment'?'−':''}${money(t.amount)}</td><td><button class="icon-button" aria-label="View ${t.number}" data-action="view-transaction" data-id="${t.id}">${icon('dots')}</button></td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="table-wrap"><table><thead><tr><th>Transaction</th><th>Date</th><th>Account</th>${!compact?'<th>Category</th>':''}<th>Type</th><th class="numeric">Amount</th><th></th></tr></thead><tbody>${rows.map(t=>t.non_cash?`<tr><td><button class="table-title" data-action="${t.order?'view-order':'view-opening'}" data-id="${esc(t.order||t.id)}">${esc(t.category)}</button><div class="secondary">${esc(t.number)} · ${esc(t.actor)}</div></td><td>${dateText(t.date)}</td><td>${esc(t.from_name)}${t.to_name?`<div class="secondary">${esc(t.to_name)}</div>`:''}</td>${!compact?`<td>${esc(t.kind)}</td>`:''}<td><span class="badge">${t.void?'Reversed':'Non-cash'}</span></td><td class="numeric">${money(t.amount)}</td><td></td></tr>`:`<tr><td><button class="table-title" data-action="view-transaction" data-id="${t.id}">${esc(t.category)}</button><div class="secondary">${t.number}${t.order_number?' · '+t.order_number:''}</div></td><td>${dateText(t.date)}</td><td><strong>${esc(t.kind==='receipt'?t.from_name:t.to_name)}</strong><div class="secondary">${esc(t.kind==='receipt'?t.to_name:t.from_name)}</div></td>${!compact?`<td>${esc(t.category)}</td>`:''}<td><span class="badge ${t.void?'outline':''}">${t.void?'Reversed':label(t.kind)}</span></td><td class="numeric ${t.void?'reversed':''}">${t.kind==='receipt'?'+':t.kind==='payment'?'−':''}${money(t.amount)}</td><td><button class="icon-button" aria-label="View ${t.number}" data-action="view-transaction" data-id="${t.id}">${icon('dots')}</button></td></tr>`).join('')}</tbody></table></div>`;
   }
   function ordersTable(rows){return orderUI.table(rows);}
   function cashChart(){
@@ -70,11 +70,7 @@
       ${upcoming.length?`<section class="panel" style="margin-top:25px"><div class="panel-head"><h2>Upcoming orders</h2><a href="#orders" class="text-link">View all</a></div>${ordersTable(upcoming)}</section>`:''}`;
   }
   function accountsPage(){const id=location.hash.split('/')[1];return id?accountUI.page(id):accountUI.list();}
-  function transactionsPage(){
-    const rows=[...state.transactions,...accountUI.openingRows()].sort((a,b)=>b.date.localeCompare(a.date)||String(b.id).localeCompare(String(a.id))).filter(t=>(!filters.kind||t.kind===filters.kind)&&(!filters.status|| (filters.status==='void'?t.void:!t.void))&&(!filters.from||t.date>=filters.from)&&(!filters.to||t.date<=filters.to)&&matches(t,['from_name','to_name','number','category','reference','order_number','actor']));
-    return heading('Transactions','The daybook for everything coming in and going out.',`<a class="button" href="/export/transactions/">${icon('download')}Export all CSV</a>`+button('Add transaction','new-transaction','',true,'plus'))+
-      `<div class="toolbar">${search('Search transactions…')}<div class="toolbar-group">${filterSelect('kind',[['','All types'],['receipt','Receipts'],['payment','Payments'],['transfer','Transfers'],['opening','Opening balances'],['balance_change','Balance corrections']])}${filterSelect('status',[['','All statuses'],['posted','Posted'],['void','Reversed']])}<input type="date" data-filter="from" value="${filters.from||''}" aria-label="From date"><input type="date" data-filter="to" value="${filters.to||''}" aria-label="To date"></div></div><section class="panel">${rows.length?transactionTable(rows):empty('No transactions','Adjust filters or add a transaction.','new-transaction','Add transaction','transactions')}<div class="table-footer"><span>${rows.length} transactions</span><span>INR · Reversed entries excluded</span></div></section>`;
-  }
+  function transactionsPage(){return transactionUI.page();}
   function ordersPage(){const id=location.hash.split('/')[1];return id?orderUI.detail(id):orderUI.list();}
   function staffPage(){
     const rows=state.staff.filter(s=>!s.archived&&matches(s,['name','role','phone']));
@@ -111,14 +107,15 @@
     return heading('Recycle bin','',`<a class="text-link" href="#settings">Settings</a>`+(eligible?button('Empty bin','empty-bin') : ''))+`<section class="panel settings-records">${rows.length?`<div class="bin-list">${rows.map(r=>`<div class="bin-item"><div class="bin-info"><strong>${esc(r.name)}</strong><small>${label(r.kind)}${r.scope?' · '+label(r.scope):''} · Deleted by ${esc(r.deleted_by||'Earlier record')}${r.reason?' · '+esc(r.reason):''}</small></div><div class="bin-actions">${button('Restore','restore',`data-collection="${r.kind}" data-id="${r.id}"`)}<button type="button" class="icon-button" data-action="delete-record" data-collection="${r.kind}" data-id="${r.id}" aria-label="Permanently delete ${esc(r.name)}" ${r.can_delete?'':'disabled'} title="${esc(r.reason||'Delete permanently')}">${icon('trash')}</button></div></div>`).join('')}</div>`:empty('Bin is empty','','','','trash')}</section>`;
   }
   const accountUI=window.createFlymenAccounts({state:()=>state,filters:()=>filters,render,esc,icon,button,heading,field,select,formModal,modal,save,confirmAction,money,dateText,search,filterSelect,matches,notify});
-  const orderUI=window.createFlymenOrders({staff:false,state:()=>state,filters:()=>filters,render,refresh,csrf,notify,esc,icon,button,heading,field,select,formModal,modal,save,confirmAction,dateText,money,search,filterSelect,matches});
+  const transactionUI=window.createFlymenTransactions({state:()=>state,render,esc,icon,button,heading,field,select,formModal,modal,save,confirmAction,money,dateText,notify});
+  const orderUI=window.createFlymenOrders({staff:false,receipt:transactionForm,state:()=>state,filters:()=>filters,render,refresh,csrf,notify,esc,icon,button,heading,field,select,formModal,modal,save,confirmAction,dateText,money,search,filterSelect,matches});
   const planner=window.createFlymenPlanning({staff:false,state:()=>state,month:()=>selectedMonth,day:()=>selectedDay,refresh,renderRoot:render,esc,icon,button,heading,dateText,monthText,field,select,formModal,modal,confirmAction,save});
   const pages={dashboard,accounts:accountsPage,transactions:transactionsPage,orders:ordersPage,staff:staffPage,calendar:calendarPage,settings:settingsPage,profile:profilePage,activity:activityPage,'recycle-bin':recyclePage};
   function render(){
     const page=(location.hash.slice(1)||'dashboard').split('/')[0];currentPage=pages[page]?page:'dashboard';
     applyAppearance(state.preferences);
-    main.innerHTML=pages[currentPage]();
-    accountUI.mount();
+    main.innerHTML=pages[currentPage]();orderUI.mount();
+    accountUI.mount();transactionUI.mount();
     $$('[data-page]').forEach(a=>{a.classList.toggle('active',a.dataset.page===(['profile','activity','recycle-bin'].includes(currentPage)?'settings':currentPage));if(a.dataset.page===(['profile','activity','recycle-bin'].includes(currentPage)?'settings':currentPage))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
     $('#breadcrumb-page').textContent=currentPage==='dashboard'?'Overview':label(currentPage.replaceAll('-',' '));
     $('#order-count').textContent=state.summary.active_orders;
@@ -155,17 +152,8 @@
     if(s.id)$('.form-actions',$('#record-form')).insertAdjacentHTML('afterbegin',`<a class="button" href="/export/staff/?id=${s.id}">Export PDF</a><button type="button" class="button" data-action="trash-staff" data-id="${s.id}">Move to bin</button>`);
   }
   function eventForm(id){planner.eventForm(id);}
-  function transactionForm(preset={}){
-    if(activeAccounts().length<2){modal('Add your accounts first',empty('Every transaction connects two accounts.','Add your company bank or cash account and a customer, supplier or staff account.','new-account','Add account','accounts'));return;}
-    const orders=state.orders.filter(o=>!['draft','cancelled'].includes(o.status));
-    formModal('Add transaction','transaction.save',select('kind','Transaction type',[['receipt','Receipt · money in'],['payment','Payment · money out'],['transfer','Transfer · between company accounts']],preset.kind||'receipt')+field('date','Date','date',state.today,'required')+select('from_account','From account',[['','Select account']])+select('to_account','To account',[['','Select account']])+field('amount','Amount (₹)','number','','required min="0.01" step="0.01" placeholder="0.00"')+field('category','Category','text',preset.category||'General','required maxlength="80" list="category-list"')+select('order','Link to an order',[['','No linked order'],...orders.map(o=>[o.id,`${o.number} · ${o.title}`])],preset.order||'',false)+field('reference','Reference / UTR','text','','maxlength="120"')+field('notes','Notes','textarea','','maxlength="2000"')+'<datalist id="category-list">'+['Customer payment','Fabric','Trims & accessories','Stitching','Salary','Rent','Utilities','Transport','General'].map(c=>`<option value="${c}">`).join('')+'</datalist>',{},'Receipt: money in. Payment: money out. Transfer: between company accounts.');
-    const form=$('#record-form');
-    const update=()=>{const kind=form.elements.kind.value;const source=activeAccounts().filter(a=>kind==='receipt'?a.kind!=='company':a.kind==='company');const target=activeAccounts().filter(a=>kind==='payment'?a.kind!=='company':a.kind==='company');for(const [name,rows] of [['from_account',source],['to_account',target]]){const el=form.elements[name],value=el.value||preset[name]||'';el.innerHTML='<option value="">Select account</option>'+rows.map(a=>`<option value="${a.id}" ${String(a.id)===String(value)?'selected':''}>${esc(a.name)}</option>`).join('');}const orderEl=form.elements.order;orderEl.disabled=kind==='transfer';if(kind==='transfer')orderEl.value='';if(orderEl.value&&kind==='receipt'){const o=find('orders',orderEl.value);form.elements.from_account.value=o.customer;} };
-    update();form.elements.kind.addEventListener('change',update);form.elements.order.addEventListener('change',update);
-  }
-  function viewAccount(id){location.hash='accounts/'+id;}
-  function viewOrder(id){location.hash='orders/'+id;}
-  function viewTransaction(id){const t=find('transactions',id);modal(t.number,`<div class="detail-stats"><div><small>${label(t.kind)}</small><strong>${money(t.amount)}</strong></div><div><small>Date</small><strong>${dateText(t.date)}</strong></div><div><small>Status</small><strong>${t.void?'Reversed':'Posted'}</strong></div></div><div class="setting-row"><span>From</span><strong>${esc(t.from_name)}</strong></div><div class="setting-row"><span>To</span><strong>${esc(t.to_name)}</strong></div><div class="setting-row"><span>Category</span><span>${esc(t.category)}</span></div>${t.reference?`<div class="setting-row"><span>Reference</span><span>${esc(t.reference)}</span></div>`:''}${t.order_number?`<div class="setting-row"><span>Order</span><span>${t.order_number}</span></div>`:''}${t.notes?`<p class="detail-note" style="margin-top:20px">${esc(t.notes)}</p>`:''}${t.void?`<p class="form-hint" style="margin-top:22px">Reversal reason: ${esc(t.void_reason)}</p>`:`<div class="form-actions">${button('Reverse transaction','reverse-transaction',`data-id="${t.id}"`)}</div>`}`,'Transaction details');}
+  function transactionForm(preset={}){transactionUI.newEntry(preset);}
+  function viewTransaction(id){location.hash='transactions/'+id;}
   function reverseTransaction(id){const t=find('transactions',id);formModal('Reverse '+t.number,'transaction.void',field('reason','Reason for reversal','textarea','','required minlength="3" maxlength="240"'),t,'Reverses balance effects. The original entry stays in your daybook.');}
   function profileForm(){
     const p=state.profile;
@@ -215,6 +203,7 @@
     const target=e.target.closest('[data-action]');if(!target||!state)return;const id=target.dataset.id,action=target.dataset.action;
     if(target.closest('form')&&target.type!=='submit')e.preventDefault();
     if(accountUI.actions[action]){try{await accountUI.actions[action](target);}catch(err){notify(err.message);}return;}
+    if(transactionUI.actions[action]){try{await transactionUI.actions[action](target);}catch(err){notify(err.message);}return;}
     if(orderUI.actions[action]){try{await orderUI.actions[action](target);}catch(err){notify(err.message);}return;}
     if(planner.actions[action]){try{await planner.actions[action](target);}catch(err){notify(err.message);}return;}
     try{
@@ -258,7 +247,7 @@
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();const day=e.target.closest('[data-action="select-day"]');if(e.key==='Enter'&&day){e.preventDefault();selectedDay=day.dataset.date;eventForm();}});
   $('#today-label').textContent=dateText(document.body.dataset.today,{weekday:'short',year:'numeric'});
   let calendarRefreshBusy=false;
-  async function refreshSharedPlanning(){if(calendarRefreshBusy||!state||currentPage!=='calendar'||dialog.open||document.hidden)return;calendarRefreshBusy=true;try{await refresh(true);}catch(err){$('#save-status').textContent='Refresh to reconnect';}finally{calendarRefreshBusy=false;}}
+  async function refreshSharedPlanning(){if(calendarRefreshBusy||!state||!['calendar','orders','transactions'].includes(currentPage)||dialog.open||document.querySelector('#cutting-product-form,#transaction-entry-form,#transaction-close-form')||document.hidden)return;calendarRefreshBusy=true;try{await refresh(true);}catch(err){$('#save-status').textContent='Refresh to reconnect';}finally{calendarRefreshBusy=false;}}
   window.addEventListener('focus',refreshSharedPlanning);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSharedPlanning();});
   setInterval(refreshSharedPlanning,15000);

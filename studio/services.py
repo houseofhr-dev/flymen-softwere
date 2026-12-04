@@ -42,11 +42,18 @@ def validate(form):
 
 
 def order_paid(order):
-    return sum((row.amount for row in order.transactions.filter(kind='receipt', void=False)), ZERO)
+    from .daybook import paid
+    return paid(order)
 
 
 def mutate(action, data, actor=None):
     key = data.get('id')
+    if str(action).startswith(('transaction.', 'transaction_tag.', 'daybook.')) or action in ('bill.close', 'bill.reopen'):
+        from .daybook import mutate as daybook_mutate
+        return daybook_mutate(action, data, actor)
+    from .production import ACTIONS, mutate as production_mutate
+    if str(action).startswith(ACTIONS):
+        return production_mutate(action, data, actor)
     if str(action).startswith(('stage.', 'order_stage.', 'order_file.')):
         from .orders import mutate as order_mutate
         return order_mutate(action, data, actor)
@@ -112,8 +119,14 @@ def mutate(action, data, actor=None):
         else:
             data = {'status': 'confirmed', **data}
         original_customer = previous.customer_id if previous else None
+        from .production import active_bill
+        posted_bill = active_bill(previous) if previous else None
         form = validate(OrderForm(data, instance=previous))
         item = form.save(commit=False)
+        if previous is None:
+            item.pricing_mode = 'legacy' if item.quantity is not None and item.unit_price is not None else 'production'
+        if posted_bill and (item.customer_id != original_customer or item.status in ('draft', 'cancelled') or item.placed_on > posted_bill.date):
+            raise ValidationError('Reverse the applied bill before changing its customer, cancelling, or moving the order date after billing.')
         if previous:
             paid = order_paid(previous)
             if previous.transactions.filter(void=False).exists() and (item.customer_id != original_customer or not item.posted):
@@ -136,25 +149,6 @@ def mutate(action, data, actor=None):
             from .orders import seed_stages
             seed_stages(item, actor)
         return f'Order saved · {item.number}'
-    if action == 'transaction.save':
-        if key:
-            raise ValidationError('Reverse a saved transaction and create a replacement to keep its history.')
-        form = validate(TransactionForm(data))
-        item = form.save(commit=False)
-        if item.order and item.kind == 'receipt' and item.amount > item.order.total - order_paid(item.order):
-            raise ValidationError('This receipt exceeds the order’s outstanding balance.')
-        item.save()
-        return f'{item.get_kind_display()} saved · {item.number}'
-    if action == 'transaction.void':
-        item = record(Transaction, key)
-        reason = str(data.get('reason', '')).strip()
-        if not 3 <= len(reason) <= 240:
-            raise ValidationError('Add a reason between 3 and 240 characters.')
-        if item.void:
-            raise ValidationError('This transaction has already been reversed.')
-        item.void, item.void_reason = True, reason
-        item.save(update_fields=['void', 'void_reason'])
-        return f'Transaction reversed · {item.number} · {reason}'
     if action == 'staff.save':
         from .staff_access import save_staff
         return save_staff(data, actor)
@@ -165,6 +159,7 @@ def mutate(action, data, actor=None):
 
 
 def snapshot(month=None, user=None):
+    from .production import active_bill
     start = period(month)
     today = timezone.localdate()
     workspace, _ = Workspace.objects.get_or_create(pk=1)
@@ -172,16 +167,55 @@ def snapshot(month=None, user=None):
     from .accounts import opening_rows, account_types, type_details
     from .planning import rows as planning_rows
     opening = opening_rows(accounts)
-    orders = list(Order.objects.select_related('customer', 'current_stage').prefetch_related('assigned_staff__account', 'stages__definition', 'files').order_by('-id'))
-    transactions = list(Transaction.objects.select_related('from_account', 'to_account', 'order'))
+    orders = list(Order.objects.select_related('customer', 'current_stage').prefetch_related('assigned_staff__account', 'stages__definition', 'files', 'cutting_books', 'bills').order_by('-id'))
+    transactions = list(Transaction.objects.select_related('from_account', 'to_account', 'order').prefetch_related('revisions'))
     balances = {a.pk: a.opening_balance for a in accounts}
     ledger = {a.pk: [] for a in accounts}
     paid, costs = {}, {}
     for order in orders:
         if order.posted and order.total:
+            from .production import active_bill
+            bill = active_bill(order)
             balances[order.customer_id] += order.total
-            ledger[order.customer_id].append({'date': order.placed_on.isoformat(), 'sort': (0, order.pk),
-                'description': f'{order.number} · {order.title}', 'amount': order.total, 'kind': 'Order', 'cash': False, 'actor': order.updated_by, 'void': False})
+            ledger[order.customer_id].append({'date': (bill.date if bill else order.placed_on).isoformat(), 'sort': (0, order.pk),
+                'description': f'{bill.number + " · " if bill else ""}{order.number} · {order.title}', 'amount': order.total, 'kind': 'Bill' if bill else 'Order', 'cash': False, 'actor': bill.created_by if bill else order.updated_by, 'void': False})
+    from .models import BillCommission, OrderBill
+    journal = []
+    for bill in OrderBill.objects.select_related('order__customer'):
+        if bill.void:
+            ledger[bill.order.customer_id].append({'date': bill.date.isoformat(), 'sort': (0, bill.pk),
+                'description': f'{bill.number} · Reversed · {bill.void_reason}', 'amount': ZERO,
+                'kind': 'Bill reversed', 'cash': False, 'actor': bill.updated_by, 'void': True})
+        journal.append({'id': 'bill-' + str(bill.pk), 'number': bill.number, 'date': bill.date.isoformat(), 'kind': 'bill',
+            'amount': fixed(bill.total), 'category': 'Customer bill', 'from_name': bill.order.customer.name,
+            'to_name': 'Non-cash', 'order_number': bill.order.number, 'order': bill.order_id, 'reference': '',
+            'account_ids': [bill.order.customer_id], 'non_cash': True, 'void': bill.void, 'void_reason': bill.void_reason, 'actor': bill.created_by})
+    for entry in BillCommission.objects.select_related('staff__account', 'bill__order'):
+        if not entry.bill.void:
+            balances[entry.staff.account_id] -= entry.amount
+        ledger[entry.staff.account_id].append({'date': entry.bill.date.isoformat(), 'sort': (0, entry.pk),
+            'description': f'{entry.bill.number} · Commission · {entry.product_name}', 'amount': ZERO if entry.bill.void else -entry.amount,
+            'kind': 'Commission reversed' if entry.bill.void else 'Commission', 'cash': False,
+            'actor': entry.bill.updated_by, 'void': entry.bill.void})
+        journal.append({'id': 'commission-' + str(entry.pk), 'number': entry.bill.number, 'date': entry.bill.date.isoformat(),
+            'kind': 'commission', 'amount': fixed(entry.amount), 'category': 'Commission · ' + entry.product_name,
+            'from_name': 'Non-cash', 'to_name': entry.staff.account.name, 'order_number': entry.bill.order.number,
+            'order': entry.bill.order_id, 'account_ids': [entry.staff.account_id], 'reference': '', 'non_cash': True, 'void': entry.bill.void,
+            'void_reason': entry.bill.void_reason, 'actor': entry.bill.created_by})
+    from .models import BillAdjustment
+    for bill in OrderBill.objects.filter(void=False).select_related('order'):
+        balances[bill.order.customer_id] -= bill.write_off
+    for adjustment in BillAdjustment.objects.select_related('bill__order__customer'):
+        bill = adjustment.bill
+        amount = ZERO if bill.void else adjustment.amount
+        ledger[bill.order.customer_id].append({'date': adjustment.date.isoformat(), 'sort': (2, adjustment.pk),
+            'description': f'{bill.number} · {adjustment.kind} · {adjustment.notes}', 'amount': amount,
+            'kind': 'Bill adjustment', 'cash': False, 'actor': adjustment.actor, 'void': bill.void})
+        journal.append({'id': 'adjustment-' + str(adjustment.pk), 'number': bill.number, 'date': adjustment.date.isoformat(),
+            'time': adjustment.time, 'kind': 'adjustment', 'amount': fixed(amount), 'category': adjustment.kind,
+            'notes': adjustment.notes, 'from_name': bill.order.customer.name, 'to_name': 'Bill adjustment',
+            'account_ids': [bill.order.customer_id], 'order': bill.order_id, 'order_number': bill.order.number,
+            'non_cash': True, 'void': bill.void, 'actor': adjustment.actor})
     days = calendar.monthrange(start.year, start.month)[1]
     cash = [{'day': i, 'receipts': ZERO, 'payments': ZERO} for i in range(1, days + 1)]
     for row in transactions:
@@ -189,12 +223,14 @@ def snapshot(month=None, user=None):
             for account_id in (row.from_account_id, row.to_account_id):
                 ledger[account_id].append({'date': row.date.isoformat(), 'sort': (1, row.pk), 'description': f'{row.number} · {row.category}', 'amount': ZERO, 'kind': 'Reversed', 'cash': True, 'actor': row.updated_by, 'void': True})
             continue
-        balances[row.from_account_id] -= row.amount
-        balances[row.to_account_id] += row.amount
+        if row.affect_from:
+            balances[row.from_account_id] -= row.amount
+        if row.affect_to:
+            balances[row.to_account_id] += row.amount
         for account_id, factor in ((row.from_account_id, -1), (row.to_account_id, 1)):
             ledger[account_id].append({'date': row.date.isoformat(), 'sort': (1, row.pk),
-                'description': f'{row.number} · {row.category} · ' + (row.to_account.name if factor == -1 else row.from_account.name), 'amount': row.amount * factor, 'kind': 'Receipt' if factor == 1 else 'Payment', 'cash': True, 'actor': row.created_by, 'void': False})
-        if row.order_id:
+                'description': f'{row.number} · {row.category} · ' + (row.to_account.name if factor == -1 else row.from_account.name), 'amount': row.amount * factor if (row.affect_from if factor == -1 else row.affect_to) else ZERO, 'kind': 'Receipt' if factor == 1 else 'Payment', 'cash': True, 'actor': row.created_by, 'void': False})
+        if row.order_id and (row.kind != 'receipt' or row.affect_from):
             bucket = paid if row.kind == 'receipt' else costs
             bucket[row.order_id] = bucket.get(row.order_id, ZERO) + row.amount
         if row.date.year == start.year and row.date.month == start.month and row.kind != 'transfer':
@@ -215,7 +251,7 @@ def snapshot(month=None, user=None):
                    'assigned_staff': [s.pk for s in o.assigned_staff.all()],
                    'assigned_names': [s.account.name for s in o.assigned_staff.all()],
                    'total': fixed(o.total), 'received': fixed(paid.get(o.pk, ZERO)),
-                   'pending': fixed(o.total - paid.get(o.pk, ZERO) if o.posted else ZERO),
+                   'pending': fixed(o.total - paid.get(o.pk, ZERO) - (active_bill(o).write_off if active_bill(o) else ZERO) if o.posted else ZERO),
                    'cost': fixed(costs.get(o.pk, ZERO)),
                    'overdue': o.due_on < today and o.status not in ('draft', 'delivered', 'cancelled')}
                   for o in orders]
@@ -228,10 +264,11 @@ def snapshot(month=None, user=None):
         staff_rows.append({**model_to_dict(s), 'name': s.account.name, 'phone': s.account.phone,
                            'email': s.account.email, 'paid': fixed(month_paid), 'balance': fixed(balances[s.account_id]),
                            'username': s.user.username if s.user_id else '', 'has_login': bool(s.user_id)})
-    return {
+    result = {
         'revision': workspace.revision, 'settings': model_to_dict(workspace), 'today': today.isoformat(),
         'month': start.strftime('%Y-%m'), 'accounts': account_rows, 'orders': order_rows, 'stage_catalogue': catalogue(), 'staff': staff_rows,
-        'transactions': [{**model_to_dict(t), 'number': t.number, 'from_name': t.from_account.name,
+        'journal_entries': journal,
+        'transactions': [{**model_to_dict(t), 'revisions': [{'snapshot': r.snapshot, 'actor': r.actor, 'changed_at': r.changed_at} for r in t.revisions.all()], 'number': t.number, 'from_name': t.from_account.name,
                           'to_name': t.to_account.name, 'order_number': t.order.number if t.order else ''} for t in transactions],
         'events': planning_rows(Event, user), 'notices': planning_rows(Notice, user),
         'categories': list(AccountCategory.objects.values('id', 'name')), 'account_types': account_types(), 'opening_entries': opening,
@@ -251,3 +288,9 @@ def snapshot(month=None, user=None):
             'cash_flow': [{**d, 'receipts': fixed(d['receipts']), 'payments': fixed(d['payments'])} for d in cash],
         },
     }
+
+    from .daybook import rows as daybook_rows
+    from .models import TransactionTag
+    result['daybook'] = daybook_rows(result)
+    result['transaction_tags'] = list(TransactionTag.objects.values('id', 'name', 'balance_rule'))
+    return result

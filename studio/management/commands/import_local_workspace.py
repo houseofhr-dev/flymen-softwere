@@ -31,7 +31,7 @@ def assert_empty():
     for model in [*apps.get_app_config('studio').get_models(), get_user_model(), apps.get_model('auth', 'Group')]:
         if model is StageDefinition:
             rows = list(model.objects.values_list('code', 'name', 'position', 'archived'))
-            if rows and sorted(rows) != sorted([('cutting', 'Cutting', 0, False), ('costing', 'Costing', 1, False), ('billing', 'Billing', 2, False)]):
+            if rows and set(rows) != {('cutting', 'Cutting', 1, False), (None, 'Stitching', 2, False), (None, 'Printing', 3, False), ('costing', 'Costing', 4, False), ('billing', 'Billing', 5, False)}:
                 raise CommandError('Destination contains edited stages; refusing to replace this workspace.')
         elif model.objects.exists():
             raise CommandError('Destination is not empty; refusing to replace existing data.')

@@ -78,6 +78,7 @@ class StageDefinition(models.Model):
     code = models.CharField(max_length=30, unique=True, null=True, blank=True)
     position = models.PositiveIntegerField(default=0)
     archived = models.BooleanField(default=False)
+    is_default = models.BooleanField(default=False)
 
     class Meta:
         ordering = ['position', 'id']
@@ -99,6 +100,7 @@ class Order(AuditedRecord):
     notes = models.TextField(max_length=3000, blank=True)
     assigned_staff = models.ManyToManyField(Staff, blank=True, related_name='assigned_orders')
     created_at = models.DateTimeField(auto_now_add=True)
+    pricing_mode = models.CharField(max_length=12, default='legacy', choices=[('legacy', 'Legacy pricing'), ('production', 'Production billing')])
 
     @property
     def number(self):
@@ -106,6 +108,8 @@ class Order(AuditedRecord):
 
     @property
     def total(self):
+        if self.pricing_mode == 'production':
+            return sum((bill.total for bill in self.bills.all() if not bill.void), Decimal('0.00'))
         return self.quantity * self.unit_price if self.quantity is not None and self.unit_price is not None else Decimal('0.00')
 
     @property
@@ -127,6 +131,14 @@ class Transaction(AuditedRecord):
     void = models.BooleanField(default=False)
     void_reason = models.CharField(max_length=240, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    stage = models.ForeignKey('OrderStage', null=True, blank=True, on_delete=models.PROTECT, related_name='expenses')
+    cutting_book = models.ForeignKey('CuttingBook', null=True, blank=True, on_delete=models.PROTECT, related_name='expenses')
+    expense_type = models.CharField(max_length=10, blank=True, choices=[('travel', 'Travel'), ('other', 'Other')])
+    time = models.TimeField(null=True, blank=True)
+    tags = models.JSONField(default=list)
+    affect_from = models.BooleanField(default=True)
+    affect_to = models.BooleanField(default=True)
+    posting_balances = models.JSONField(default=dict)
 
     class Meta:
         ordering = ['-date', '-id']
@@ -234,3 +246,108 @@ class OrderFile(models.Model):
     uploaded_at = models.DateTimeField(default=timezone.now)
     request_key = models.UUIDField(unique=True)
     digest = models.CharField(max_length=64)
+
+
+class CuttingBook(AuditedRecord):
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='cutting_books')
+    name = models.CharField(max_length=120)
+    sizes = models.JSONField(default=list)
+    rows = models.JSONField(default=list)
+    weight_override = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    weight_reason = models.CharField(max_length=300, blank=True)
+    notes = models.TextField(max_length=3000, blank=True)
+    extras = models.JSONField(default=list)
+    commissions = models.JSONField(default=list)
+    colors = models.ManyToManyField('FabricColor', blank=True, related_name='products')
+
+    class Meta:
+        ordering = ['id']
+        constraints = [models.UniqueConstraint(fields=['order', 'name'], name='unique_order_product')]
+
+
+class QuantityChange(AuditedRecord):
+    stage = models.ForeignKey(OrderStage, on_delete=models.PROTECT, related_name='quantity_changes')
+    book = models.ForeignKey(CuttingBook, on_delete=models.PROTECT, related_name='quantity_changes')
+    delta = models.IntegerField()
+    reason = models.CharField(max_length=500)
+    void = models.BooleanField(default=False)
+    void_reason = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['id']
+        constraints = [models.CheckConstraint(condition=~Q(delta=0), name='nonzero_quantity_change')]
+
+
+class OrderBill(AuditedRecord):
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name='bills')
+    date = models.DateField(default=timezone.localdate)
+    due_on = models.DateField(null=True, blank=True)
+    quantity = models.PositiveIntegerField()
+    expense_total = models.DecimalField(max_digits=14, decimal_places=2)
+    total = models.DecimalField(max_digits=14, decimal_places=2)
+    snapshot = models.JSONField(default=dict)
+    void = models.BooleanField(default=False)
+    void_reason = models.CharField(max_length=300, blank=True)
+    closed = models.BooleanField(default=False)
+    write_off = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    class Meta:
+        ordering = ['-id']
+        constraints = [models.UniqueConstraint(fields=['order'], condition=Q(void=False), name='one_active_order_bill')]
+
+    @property
+    def number(self):
+        return f'BILL-{self.pk:05d}'
+
+
+class BillCommission(models.Model):
+    bill = models.ForeignKey(OrderBill, on_delete=models.CASCADE, related_name='commission_entries')
+    staff = models.ForeignKey(Staff, on_delete=models.PROTECT, related_name='commissions')
+    product_name = models.CharField(max_length=120)
+    quantity = models.PositiveIntegerField()
+    rate = models.DecimalField(max_digits=12, decimal_places=2)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+
+class FabricColor(AuditedRecord):
+    name = models.CharField(max_length=60, unique=True)
+    hex = models.CharField(max_length=7, default='#808080')
+    archived = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['name']
+
+
+class TransactionTag(models.Model):
+    name = models.CharField(max_length=40, unique=True)
+    balance_rule = models.CharField(max_length=16, default='normal', choices=[
+        ('normal', 'Both balances change'), ('skip-sender', 'Sender unchanged'),
+        ('skip-receiver', 'Receiver unchanged'), ('skip-both', 'Both unchanged')])
+
+    class Meta:
+        ordering = ['name']
+
+
+class TransactionRevision(models.Model):
+    transaction = models.ForeignKey(Transaction, on_delete=models.CASCADE, related_name='revisions')
+    snapshot = models.JSONField(default=dict)
+    actor = models.CharField(max_length=150)
+    changed_at = models.DateTimeField(default=timezone.now)
+
+
+class DaybookHidden(models.Model):
+    key = models.CharField(max_length=100, unique=True)
+    actor = models.CharField(max_length=150)
+    created_at = models.DateTimeField(default=timezone.now)
+
+
+class BillAdjustment(models.Model):
+    bill = models.ForeignKey(OrderBill, on_delete=models.PROTECT, related_name='adjustments')
+    kind = models.CharField(max_length=20)
+    amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    date = models.DateField(default=timezone.localdate)
+    time = models.TimeField(null=True, blank=True)
+    notes = models.CharField(max_length=500, blank=True)
+    actor = models.CharField(max_length=150)
+    created_at = models.DateTimeField(default=timezone.now)

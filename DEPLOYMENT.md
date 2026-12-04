@@ -86,3 +86,7 @@ Settings → Download backup is a company-record JSON export, not a complete dis
 Render Free sleeps after 15 minutes without traffic and can take about a minute to wake. Its filesystem is temporary; the Neon database and bucket keep records and uploads outside the web server. Free instance hours are shared across services in the same Render workspace, so running House of HR and Flymen together can exhaust the monthly allowance sooner. Render lists further limits in its free-plan documentation.
 
 References: [Render Docker deployment](https://render.com/docs/docker), [Render Free limits](https://render.com/docs/free), [Render regions](https://render.com/docs/regions), [Neon Django connection](https://neon.com/docs/guides/django), [Neon S3 compatibility](https://neon.com/docs/storage/s3-compatibility).
+
+## Production workflow update
+
+Deploy the latest `main`. Startup applies migrations `0008` through `0011` automatically. These add production billing, the editable daybook, transaction tags and the shared colour palette. Existing customer charges are preserved as applied bills; no data import or credential change is needed. Check a product-row cutting-book PDF, multiple colour selection, an assigned staff stage expense, an owner bill, and the daybook receipt/edit flow after deployment. The owner applies/reverses bills; staff can work only on their assigned orders. Tests now include the full production ledger and browser workflow.

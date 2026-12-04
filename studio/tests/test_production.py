@@ -1,0 +1,214 @@
+import io
+from datetime import timedelta
+from decimal import Decimal
+from uuid import uuid4
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.utils import timezone
+from pypdf import PdfReader
+from studio.models import (Account, Staff, Workspace, Order, CuttingBook, OrderBill,
+                          BillCommission, Transaction, OrderStage, QuantityChange)
+
+
+class ProductionTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_superuser('owner', password='Production-password-839!')
+        self.worker = User.objects.create_user('worker')
+        self.outsider = User.objects.create_user('outsider')
+        self.staff = Staff.objects.create(account=Account.objects.create(name='Tailor', kind='staff'), user=self.worker, role='Tailor')
+        Staff.objects.create(account=Account.objects.create(name='Other tailor', kind='staff'), user=self.outsider, role='Tailor')
+        self.bank = Account.objects.create(name='Bank', kind='company', opening_balance='10000')
+        self.supplier = Account.objects.create(name='Fabric shop', kind='supplier')
+        self.customer = Account.objects.create(name='Buyer', kind='customer')
+        Workspace.objects.create(pk=1)
+        self.today = timezone.localdate()
+        self.created = self.today - timedelta(days=10)
+        self.client.force_login(self.owner)
+        self.ok('order.save', {'title': 'Shirts', 'customer': self.customer.pk, 'assigned_staff': [self.staff.pk],
+                              'placed_on': self.created.isoformat(), 'due_on': (self.today + timedelta(days=5)).isoformat()})
+        self.order = Order.objects.get()
+        self.cut = self.order.stages.get(definition__code='cutting')
+        self.stitch = self.order.stages.get(definition__name='Stitching')
+        self.bill_stage = self.order.stages.get(definition__code='billing')
+
+    def post(self, action, data, staff=False, **kwargs):
+        return self.client.post('/api/staff/action/' if staff else '/api/action/', {
+            'action': action, 'data': data, 'revision': Workspace.objects.get(pk=1).revision,
+            'request_id': str(uuid4()), **kwargs}, content_type='application/json')
+
+    def ok(self, action, data, **kwargs):
+        response = self.post(action, data, **kwargs)
+        self.assertEqual(response.status_code, 200, response.content)
+        return response
+
+    def book(self, count=100, name='Shirts'):
+        self.ok('cutting.save', {'order': self.order.pk, 'name': name, 'sizes': ['M'],
+            'rows': [{'color': 'Navy', 'weight': '12.500', 'quantities': {'M': count}}]})
+        return CuttingBook.objects.latest('pk')
+
+    def expense(self, amount='4000', product=None, **kwargs):
+        return self.ok('stage_expense.save', {'stage': self.cut.pk, 'date': self.today.isoformat(), 'kind': 'other',
+            'from_account': self.bank.pk, 'to_account': self.supplier.pk, 'amount': amount, 'notes': 'Fabric purchase',
+            'product': product}, **kwargs)
+
+    def apply(self, **extra):
+        return self.ok('bill.apply', {'order': self.order.pk, 'date': self.today.isoformat(), **extra})
+
+    def state(self):
+        return self.client.get('/api/state/').json()
+
+    def balance(self, account):
+        return next(a['balance'] for a in self.state()['accounts'] if a['id'] == account.pk)
+
+    def test_cutting_matrix_and_manual_weight_have_exact_totals_and_exports(self):
+        sizes = ['S', 'M', 'L']
+        rows = [{'color': c, 'weight': w, 'quantities': dict.fromkeys(sizes, n)} for c, w, n in
+                [('Brown', '46.300', 34), ('Navy', '41.400', 36), ('Blue', '40.000', 27), ('Orange', '37.300', 34)]]
+        data = {'order': self.order.pk, 'name': 'Korean collar', 'sizes': sizes, 'rows': rows}
+        self.ok('cutting.save', data)
+        prod = self.state()['orders'][0]['production']
+        self.assertEqual(prod['expected'], 393)
+        self.assertEqual(prod['books'][0]['total_weight'], '165.000')
+        self.assertEqual(self.balance(self.customer), '0.00')
+        book = CuttingBook.objects.get()
+        self.assertEqual(self.post('cutting.save', {**data, 'id': book.pk, 'weight_override': '168'}).status_code, 400)
+        self.ok('cutting.save', {**data, 'id': book.pk, 'weight_override': '168', 'weight_reason': 'Corrected scale reading'})
+        pdf = self.client.get(f'/export/orders/{self.order.pk}/cutting/')
+        self.assertEqual(pdf.status_code, 200)
+        text = ''.join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.content)).pages)
+        self.assertIn('393', text); self.assertIn('168.000', text); self.assertIn('Korean collar', ' '.join(text.split()))
+        csv = self.client.get(f'/export/orders/{self.order.pk}/cutting/?format=csv').content.decode()
+        self.assertIn('168.000,131,131,131,393', csv)
+
+    def test_quantity_history_tracks_each_stage_and_prevents_negative_intermediate_counts(self):
+        book = self.book(100)
+        self.ok('quantity.add', {'stage': self.stitch.pk, 'book': book.pk, 'delta': -7, 'reason': 'Damaged seams'})
+        self.ok('quantity.add', {'stage': self.bill_stage.pk, 'book': book.pk, 'delta': 2, 'reason': 'Recovered pieces'})
+        p = self.state()['orders'][0]['production']
+        self.assertEqual((p['expected'], p['final']), (100, 95))
+        self.assertEqual(p['stage_quantities'][str(self.stitch.pk)], {'before': 100, 'change': -7, 'after': 93})
+        self.assertEqual(self.post('quantity.add', {'stage': self.cut.pk, 'book': book.pk, 'delta': -101, 'reason': 'Too many'}).status_code, 400)
+        self.assertEqual(QuantityChange.objects.count(), 2)
+        self.assertEqual(self.post('quantity.add', {'stage': self.cut.pk, 'book': book.pk, 'delta': 1, 'reason': ''}).status_code, 400)
+
+    def test_reordering_and_transferring_preserve_contiguous_positions_and_progress(self):
+        self.ok('production_stage.move', {'id': self.bill_stage.pk, 'position': 1})
+        self.assertEqual(list(self.order.stages.values_list('position', flat=True)), [1, 2, 3, 4, 5])
+        self.assertEqual(self.order.stages.first().pk, self.bill_stage.pk)
+        self.ok('production_stage.save', {'id': self.cut.pk, 'state': 'active'})
+        self.ok('production_stage.transfer', {'id': self.cut.pk, 'target': self.stitch.pk, 'complete': True})
+        p = self.state()['orders'][0]['production']
+        self.assertEqual(p['progress'], 20)
+        self.assertEqual(self.order.stages.filter(state='active').count(), 1)
+        self.order.refresh_from_db(); self.assertEqual(self.order.current_stage_id, self.stitch.definition_id)
+        self.book(); self.expense(); self.apply()
+        for stage in self.order.stages.exclude(state='done'):
+            self.ok('production_stage.save', {'id': stage.pk, 'state': 'done'})
+        self.assertEqual(self.state()['orders'][0]['production']['progress'], 100)
+
+    def test_staff_expense_posts_a_real_payment_without_exposing_balances(self):
+        self.client.force_login(self.worker)
+        response = self.expense('1234.56', staff=True)
+        payment = Transaction.objects.get()
+        self.assertEqual(payment.created_by, 'worker'); self.assertEqual(payment.stage_id, self.cut.pk)
+        staff_state = response.json()['state']
+        self.assertNotIn('accounts', staff_state)
+        self.assertTrue(all(set(r) == {'id', 'name'} for rows in staff_state['expense_accounts'].values() for r in rows))
+        self.assertIsNone(staff_state['orders'][0]['production']['pricing'])
+        self.client.force_login(self.owner)
+        self.assertEqual(self.balance(self.bank), '8765.44')
+        self.assertEqual(self.state()['summary']['payments'], '1234.56')
+        self.assertEqual(self.balance(self.customer), '0.00')
+
+    def test_cross_order_and_owner_only_actions_are_protected(self):
+        book = self.book()
+        other = Order.objects.create(title='Other', customer=self.customer, due_on=self.today, pricing_mode='production')
+        foreign = OrderStage.objects.create(order=other, definition=self.cut.definition)
+        self.client.force_login(self.worker)
+        self.assertEqual(self.post('production_stage.transfer', {'id': self.cut.pk, 'target': foreign.pk}, staff=True).status_code, 400)
+        self.assertEqual(self.post('quantity.add', {'stage': foreign.pk, 'book': book.pk, 'delta': -1, 'reason': 'Test'}, staff=True).status_code, 403)
+        self.assertEqual(self.post('costing.save', {'id': book.pk}, staff=True).status_code, 403)
+        self.assertEqual(self.post('bill.apply', {'order': self.order.pk}, staff=True).status_code, 403)
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.post('cutting.save', {'id': book.pk}, staff=True).status_code, 403)
+        self.assertEqual(self.client.get(f'/export/orders/{self.order.pk}/cutting/').status_code, 403)
+
+    def test_costing_bill_commission_receipts_and_reversal_are_exact_and_not_duplicated(self):
+        book = self.book()
+        self.expense()
+        self.ok('costing.save', {'id': book.pk, 'extras': [{'label': 'Profit', 'mode': 'per_piece', 'amount': '20'}],
+            'commissions': [{'staff': self.staff.pk, 'rate': '2'}]})
+        self.assertEqual(self.balance(self.customer), '0.00')
+        p = self.state()['orders'][0]['production']['pricing']
+        self.assertEqual(p['total'], '6200.00'); self.assertEqual(p['lines'][0]['unit_cost'], '40.0000')
+        key = str(uuid4()); rev = Workspace.objects.get(pk=1).revision
+        payload = {'order': self.order.pk, 'date': self.today.isoformat()}
+        self.ok('bill.apply', payload, request_id=key, revision=rev)
+        self.ok('bill.apply', payload, request_id=key, revision=rev)
+        self.assertEqual(OrderBill.objects.count(), 1); self.assertEqual(BillCommission.objects.count(), 1)
+        self.assertEqual(self.balance(self.customer), '6200.00')
+        self.assertEqual(self.balance(self.staff.account), '-200.00')
+        self.assertEqual(self.balance(self.bank), '6000.00')
+        self.assertEqual(self.state()['summary']['receipts'], '0.00')
+        self.assertEqual(len(self.state()['journal_entries']), 2)
+        bill = OrderBill.objects.get()
+        self.assertEqual(self.client.get(f'/export/bills/{bill.pk}/').status_code, 200)
+        self.assertEqual(self.post('quantity.add', {'stage': self.cut.pk, 'book': book.pk, 'delta': 1, 'reason': 'Late'}).status_code, 400)
+        self.assertEqual(self.post('costing.save', {'id': book.pk, 'extras': []}).status_code, 400)
+        self.ok('transaction.save', {'kind': 'receipt', 'date': self.today.isoformat(), 'from_account': self.customer.pk,
+            'to_account': self.bank.pk, 'amount': '6200', 'category': 'Bill payment', 'order': self.order.pk})
+        self.assertEqual(self.balance(self.customer), '0.00')
+        self.assertEqual(self.post('bill.void', {'id': bill.pk, 'reason': 'Correction'}).status_code, 400)
+        receipt = Transaction.objects.get(kind='receipt')
+        self.ok('transaction.void', {'id': receipt.pk, 'reason': 'Payment correction'})
+        self.ok('bill.void', {'id': bill.pk, 'reason': 'Bill correction'})
+        self.assertEqual(self.balance(self.customer), '0.00')
+        self.assertEqual(self.balance(self.staff.account), '0.00')
+        self.assertEqual(self.balance(self.bank), '6000.00')
+
+    def test_shared_cost_rounding_does_not_lose_a_paise(self):
+        self.book(1, 'A'); self.book(1, 'B'); self.book(1, 'C')
+        self.expense('100')
+        lines = self.state()['orders'][0]['production']['pricing']['lines']
+        self.assertEqual([p['shared_cost'] for p in lines], ['33.33', '33.33', '33.34'])
+        self.apply()
+        self.assertEqual(OrderBill.objects.get().total, Decimal('100.00'))
+
+    def test_tiny_shared_expense_never_makes_a_product_cost_negative(self):
+        for name in ['A', 'B', 'C', 'D']:
+            self.book(1, name)
+        self.expense('0.02')
+        lines = self.state()['orders'][0]['production']['pricing']['lines']
+        self.assertTrue(all(Decimal(p['cost']) >= 0 for p in lines))
+        self.assertEqual(sum(Decimal(p['cost']) for p in lines), Decimal('.02'))
+
+    def test_bill_age_stops_at_payment_and_draft_costing_never_posts(self):
+        self.book(10); self.expense('100')
+        self.assertEqual(self.balance(self.customer), '0.00')
+        self.apply(date=(self.today - timedelta(days=4)).isoformat(), due_on=(self.today - timedelta(days=2)).isoformat())
+        bill = self.state()['orders'][0]['production']['bill']
+        self.assertEqual((bill['age_days'], bill['overdue_days']), (4, 2))
+        self.ok('transaction.save', {'kind': 'receipt', 'date': self.today.isoformat(), 'from_account': self.customer.pk,
+            'to_account': self.bank.pk, 'amount': '100', 'category': 'Payment', 'order': self.order.pk})
+        bill = self.state()['orders'][0]['production']['bill']
+        self.assertEqual(bill['age_days'], 0); self.assertEqual(bill['pending'], '0.00')
+
+    def test_payment_and_quantity_reversals_keep_history(self):
+        book = self.book()
+        self.expense('12.50')
+        payment = Transaction.objects.get()
+        self.ok('stage_expense.void', {'id': payment.pk, 'reason': 'Duplicate payment'})
+        self.assertEqual(self.balance(self.bank), '10000.00')
+        self.assertEqual(self.state()['orders'][0]['production']['expense_total'], '0.00')
+        self.ok('quantity.add', {'book': book.pk, 'stage': self.stitch.pk, 'delta': -2, 'reason': 'Damaged'})
+        self.ok('quantity.void', {'id': QuantityChange.objects.get().pk, 'reason': 'Recovered'})
+        p = self.state()['orders'][0]['production']
+        self.assertEqual(p['final'], 100); self.assertTrue(p['changes'][0]['void'])
+
+    def test_zero_final_quantity_and_invalid_matrix_cannot_be_billed(self):
+        book = self.book(0); self.expense('50')
+        self.assertEqual(self.post('bill.apply', {'order': self.order.pk, 'date': self.today.isoformat()}).status_code, 400)
+        bad = {'id': book.pk, 'name': 'Shirts', 'sizes': ['M', 'm'], 'rows': [{'color': 'Blue', 'weight': 'NaN', 'quantities': {'M': 1}}]}
+        self.assertEqual(self.post('cutting.save', bad).status_code, 400)
+        self.assertFalse(OrderBill.objects.exists())

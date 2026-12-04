@@ -50,7 +50,7 @@ class OrderWorkspaceTests(TestCase):
         order=self.create()
         self.assertIsNone(order.quantity);self.assertIsNone(order.unit_price)
         self.assertEqual(order.total,0);self.assertTrue(order.code.startswith('FL-'))
-        self.assertEqual(set(order.stages.values_list('definition__code',flat=True)),{'cutting','costing','billing'})
+        self.assertEqual(set(order.stages.values_list('definition__name',flat=True)),{'Cutting','Stitching','Printing','Costing','Billing'})
         state=self.client.get('/api/state/').json()
         account=next(a for a in state['accounts'] if a['id']==self.customer.pk)
         self.assertEqual(account['balance'],'0.00');self.assertEqual(account['ledger'],[])

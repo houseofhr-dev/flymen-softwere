@@ -6,6 +6,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 os.environ['DJANGO_SETTINGS_MODULE']='flymen.settings'
 os.environ['FLYMEN_DATABASE']='/private/tmp/flymen-ui-qa.sqlite3'
+os.environ.update(FLYMEN_ENV_FILE='', DATABASE_URL='', MEDIA_BACKEND='local')
 import django
 django.setup()
 from django.contrib.auth import get_user_model
@@ -83,9 +84,9 @@ with sync_playwright() as p:
  page.get_by_role('combobox',name='Type',exact=True).click()
  page.screenshot(path=str(ART/'account-search-select.png'),full_page=True)
  page.get_by_role('combobox',name='Type',exact=True).press('Escape')
- page.get_by_role('button',name='Save changes',exact=True).click()
+ page.get_by_role('button',name='Create account',exact=True).click()
  expect(page.locator('#dialog')).not_to_be_visible()
- page.get_by_role('link',name=name,exact=True).click()
+ page.get_by_role('link',name='Open '+name,exact=True).click()
  expect(page.get_by_role('heading',name=name,exact=True)).to_be_visible()
  expect(page.locator('#main')).to_contain_text('+919876543210')
  expect(page.locator('#main')).to_contain_text('Earlier printing balance')
