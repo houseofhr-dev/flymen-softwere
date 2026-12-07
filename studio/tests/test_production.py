@@ -28,9 +28,11 @@ class ProductionTests(TestCase):
         self.ok('order.save', {'title': 'Shirts', 'customer': self.customer.pk, 'assigned_staff': [self.staff.pk],
                               'placed_on': self.created.isoformat(), 'due_on': (self.today + timedelta(days=5)).isoformat()})
         self.order = Order.objects.get()
-        self.cut = self.order.stages.get(definition__code='cutting')
-        self.stitch = self.order.stages.get(definition__name='Stitching')
-        self.bill_stage = self.order.stages.get(definition__code='billing')
+        self.ok('order_stage.add', {'order':self.order.pk,'name':'Stitching','position':2})
+        self.ok('order_stage.add', {'order':self.order.pk,'name':'Printing','position':3})
+        self.cut = self.order.stages.get(code='cutting')
+        self.stitch = self.order.stages.get(name='Stitching')
+        self.bill_stage = self.order.stages.get(code='billing')
 
     def post(self, action, data, staff=False, **kwargs):
         return self.client.post('/api/staff/action/' if staff else '/api/action/', {
@@ -101,7 +103,7 @@ class ProductionTests(TestCase):
         p = self.state()['orders'][0]['production']
         self.assertEqual(p['progress'], 20)
         self.assertEqual(self.order.stages.filter(state='active').count(), 1)
-        self.order.refresh_from_db(); self.assertEqual(self.order.current_stage_id, self.stitch.definition_id)
+        self.order.refresh_from_db(); self.assertEqual(self.order.stages.get(state='active').pk, self.stitch.pk)
         self.book(); self.expense(); self.apply()
         for stage in self.order.stages.exclude(state='done'):
             self.ok('production_stage.save', {'id': stage.pk, 'state': 'done'})
@@ -124,7 +126,7 @@ class ProductionTests(TestCase):
     def test_cross_order_and_owner_only_actions_are_protected(self):
         book = self.book()
         other = Order.objects.create(title='Other', customer=self.customer, due_on=self.today, pricing_mode='production')
-        foreign = OrderStage.objects.create(order=other, definition=self.cut.definition)
+        foreign = OrderStage.objects.create(order=other, name='Cutting', code='cutting')
         self.client.force_login(self.worker)
         self.assertEqual(self.post('production_stage.transfer', {'id': self.cut.pk, 'target': foreign.pk}, staff=True).status_code, 400)
         self.assertEqual(self.post('quantity.add', {'stage': foreign.pk, 'book': book.pk, 'delta': -1, 'reason': 'Test'}, staff=True).status_code, 403)

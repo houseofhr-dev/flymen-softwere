@@ -7,7 +7,7 @@ from django.template.loader import render_to_string
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.views.decorators.http import require_GET
 from weasyprint import HTML
-from .models import Order, OrderBill
+from .models import Order, OrderBill, FabricPhoto
 from .production import checked_order, details, active_bill
 from .views import api_auth, safe_csv
 from .access import owners_only
@@ -46,10 +46,19 @@ def cutting(request, order_id):
             response['Cache-Control'] = 'private, no-store'
             writer = csv.writer(response)
             writer.writerow(['Order', safe_csv(order.number), safe_csv(order.title)])
-            writer.writerow(['Product', 'Colours', 'Weight (kg)', *[safe_csv(s) for s in sizes], 'Expected pieces', 'Change', 'Final pieces', 'Notes', 'Weight adjustment reason', 'Updated by'])
+            writer.writerow(['Product', 'Colours', 'Weight (kg)', *[safe_csv(s) for s in sizes], 'Expected pieces', 'Change', 'Final pieces', 'Notes', 'Weight adjustment reason', 'Updated by', 'Fabric photo links'])
             for book in books:
-                writer.writerow([safe_csv(book['name']), safe_csv(book['color_names']), book['total_weight'], *book['values'], book['expected'], book['change'], book['final'], safe_csv(book['notes']), safe_csv(book['weight_reason']), safe_csv(book['updated_by'])])
+                writer.writerow([safe_csv(book['name']), safe_csv(book['color_names']), book['total_weight'], *book['values'], book['expected'], book['change'], book['final'], safe_csv(book['notes']), safe_csv(book['weight_reason']), safe_csv(book['updated_by']), '; '.join(request.build_absolute_uri(photo['url']) for color in book['colors'] for photo in color['photos'])])
             return response
+        photo_ids = {p['id'] for b in books for c in b['colors'] for p in c['photos']}
+        images = {}
+        for photo in FabricPhoto.objects.filter(pk__in=photo_ids):
+            with photo.file.open('rb') as handle:
+                images[photo.pk] = 'data:image/jpeg;base64,' + base64.b64encode(handle.read()).decode()
+        for book in books:
+            for color in book['colors']:
+                for photo in color['photos']:
+                    photo['data'] = images[photo['id']]
         return pdf('studio/cutting_pdf.html', {'order': order, 'books': books, 'sizes': sizes, 'large': len(sizes) > 12}, f'flymen-cutting-{order.pk}.pdf')
     except Order.DoesNotExist:
         return JsonResponse({'error': 'Order unavailable.'}, status=404)

@@ -5,6 +5,8 @@ FLYMEN_DATABASE=/private/tmp/flymen-ui-qa.sqlite3. Never point it at business da
 import os
 import sys
 import secrets
+import io
+from PIL import Image, ImageDraw
 from pathlib import Path
 from datetime import timedelta
 from uuid import uuid4
@@ -41,7 +43,18 @@ response = clients[0].post('/api/action/', {'action':'order.save', 'revision':ws
 assert response.status_code == 200, response.content[:1000]
 record = response.json()['state']['orders'][0]
 order_id = record['id']
+for name, position in [('Stitching',2),('Printing',3)]:
+    response=clients[0].post('/api/action/', {'action':'order_stage.add','revision':Workspace.objects.get(pk=1).revision,
+        'request_id':str(uuid4()),'data':{'order':order_id,'name':name,'position':position}},content_type='application/json')
+    assert response.status_code==200,response.content[:1000]
+record=next(o for o in response.json()['state']['orders'] if o['id']==order_id)
 stages = {s['name']:s['id'] for s in record['stages']}
+patterns=[]
+for background in ['navy','brown']:
+    pic=Image.new('RGB',(100,100),background);draw=ImageDraw.Draw(pic)
+    for x in range(0,100,15):draw.line((x,0,x,100),fill='white',width=3)
+    out=io.BytesIO();pic.save(out,'PNG');patterns.append({'name':background+'-stripe.png','mimeType':'image/png','buffer':out.getvalue()})
+
 BASE = 'http://127.0.0.1:8001'
 ART = ROOT/'artifacts'; ART.mkdir(exist_ok=True)
 def cookie(c):
@@ -59,12 +72,15 @@ with sync_playwright() as p:
     page.get_by_label('Product name',exact=True).fill('Korean collar')
     page.get_by_label('Weight (kg)',exact=True).fill('14.500')
     for name, color in [('Navy '+suffix,'#102844'),('Ivory '+suffix,'#ffffee')]:
-        page.get_by_role('button',name='Add colour',exact=True).click()
-        page.get_by_label('Colour name',exact=True).fill(name)
+        page.get_by_role('button',name='Add colour / fabric',exact=True).click()
+        page.get_by_label('Colour / fabric name',exact=True).fill(name)
         page.get_by_label('Colour',exact=True).fill(color)
-        page.get_by_role('button',name='Save changes',exact=True).click()
+        if name.startswith('Navy'):
+            page.get_by_label('Fabric photos',exact=True).set_input_files(patterns)
+        page.get_by_role('button',name='Save fabric',exact=True).click()
         expect(page.locator('#dialog')).not_to_be_visible()
     expect(page.locator('#selected-colors .color-chip')).to_have_count(2)
+    expect(page.locator('#selected-colors .fabric-swatch')).to_have_count(2)
     page.get_by_label('Sizes · comma separated',exact=True).fill('S, M, L, XL')
     page.get_by_role('button',name='Update sizes',exact=True).click()
     for size,count in [('S','15'),('M','20'),('L','30'),('XL','5')]:
@@ -107,15 +123,10 @@ with sync_playwright() as p:
     page.get_by_role('button',name='Manage',exact=True).click()
     page.locator('#dialog').get_by_role('button',name='Add stage',exact=True).click()
     page.get_by_label('Stage name',exact=True).fill('Quality '+suffix)
-    page.get_by_role('button',name='Save changes',exact=True).click()
-    expect(page.get_by_role('heading',name='Manage stages',exact=True)).to_be_visible()
-    page.get_by_role('button',name='Close dialog',exact=True).click()
-    page.get_by_role('button',name='Add stage',exact=True).click()
-    page.get_by_role('combobox',name='Stage',exact=True).fill('Quality '+suffix)
-    page.get_by_role('option',name='Quality '+suffix,exact=True).click()
     page.get_by_label('Position',exact=True).fill('4')
     page.get_by_role('button',name='Save changes',exact=True).click()
-    expect(page.locator('#dialog')).not_to_be_visible()
+    expect(page.get_by_role('heading',name='Order stages',exact=True)).to_be_visible()
+    page.get_by_role('button',name='Close dialog',exact=True).click()
     expect(page.get_by_role('tab',name='4. Quality '+suffix+' Pending',exact=True)).to_be_visible()
 
     sc = browser.new_context(viewport={'width':390,'height':844}); sc.add_cookies([cookie(clients[1])])
@@ -123,16 +134,18 @@ with sync_playwright() as p:
     sp.goto(BASE+f'/#orders/{order_id}',wait_until='networkidle')
     assert sp.locator('[data-page=accounts]').count()==0
     sp.get_by_role('button',name='Add expense',exact=True).click()
-    sp.get_by_role('combobox',name='Paid from',exact=True).fill(bank.name)
+    sp.get_by_role('combobox',name='From account',exact=True).fill(bank.name)
     sp.get_by_role('option',name=bank.name,exact=True).click()
-    sp.get_by_role('combobox',name='Paid to',exact=True).fill(supplier.name)
+    sp.get_by_role('combobox',name='To account',exact=True).fill(supplier.name)
     sp.get_by_role('option',name=supplier.name,exact=True).click()
     sp.get_by_label('Amount (₹)',exact=True).fill('3400')
+    sp.get_by_label('Cash / credit',exact=True).select_option('credit')
     sp.get_by_label('Description',exact=True).fill('Fabric and stitching payment')
     sp.screenshot(path=str(ART/'production-staff-expense-mobile.png'),full_page=True)
-    sp.get_by_role('button',name='Save',exact=True).click()
-    expect(sp.locator('#dialog')).not_to_be_visible()
+    sp.get_by_role('button',name='Save payment',exact=True).click()
+    expect(sp.locator('#stage-expense-form')).not_to_be_visible()
     expect(sp.locator('.production-expenses')).to_contain_text('₹3,400.00')
+    expect(sp.locator('.production-summary')).to_contain_text('Credit recorded')
     pdf = sc.request.get(BASE+f'/export/orders/{order_id}/cutting/')
     assert pdf.status==200; (ART/'production-cutting-book.pdf').write_bytes(pdf.body())
     csv = sc.request.get(BASE+f'/export/orders/{order_id}/cutting/?format=csv')
@@ -140,6 +153,12 @@ with sync_playwright() as p:
 
     page.reload(wait_until='networkidle')
     page.get_by_role('tab',name='5. Costing Pending',exact=True).click()
+    page.locator('#costing-selection-form [name=expense]').uncheck()
+    page.get_by_role('button',name='Save selection',exact=True).click()
+    expect(page.locator('#selected-cost-total')).to_contain_text('₹0.00')
+    page.locator('#costing-selection-form [name=expense]').check()
+    page.get_by_role('button',name='Save selection',exact=True).click()
+    expect(page.locator('#selected-cost-total')).to_contain_text('₹3,400.00')
     page.get_by_role('button',name='Price Korean collar',exact=True).click()
     page.get_by_label('Addition 1 amount',exact=True).fill('20')
     page.get_by_role('button',name='Add staff',exact=True).click()
@@ -234,5 +253,5 @@ with sync_playwright() as p:
     page.get_by_role('button',name='Reopen bill',exact=True).click()
     expect(page.locator('.daybook-table')).to_be_visible()
     assert not errors, errors
-    print('PASS: product cutting page/multiple colours, exports, stages, staff payments, quantity, costing, commissions, bill ageing, daybook create/edit/reverse, tags, bill write-off/reopen, desktop/mobile/dark, no JS errors.')
+    print('PASS: order-local stages; multiple fabric photos/colours and PDF; staff credit payment; costing selection; quantities, commission, billing and daybook; desktop/mobile/dark; no JS errors.')
     browser.close()

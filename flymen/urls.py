@@ -1,6 +1,6 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
-from studio import views, pincodes, order_files, production_export, daybook_export
+from studio import views, pincodes, order_files, production_export, daybook_export, fabric_photos
 
 urlpatterns = [
     path('healthz/', views.health, name='health'),
@@ -9,6 +9,8 @@ urlpatterns = [
     path('login/', views.sign_in, name='login'),
     path('logout/', auth_views.LogoutView.as_view(), name='logout'),
     path('password/', views.password, name='password'),
+    path('api/fabrics/', fabric_photos.upload, name='fabric_upload'),
+    path('fabric-photos/<int:photo_id>/', fabric_photos.download, name='fabric_photo'),
     path('api/pincode/', pincodes.pincode_lookup, name='pincode'),
     path('api/orders/<int:order_id>/files/', order_files.upload, name='order_file_upload'),
     path('order-files/<int:file_id>/', order_files.download, name='order_file_download'),

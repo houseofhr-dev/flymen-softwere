@@ -254,10 +254,10 @@ def export_staff(request):
 @require_GET
 @owners_only
 def backup(request):
-    from .models import CuttingBook, QuantityChange, OrderBill, BillCommission, FabricColor, TransactionTag, TransactionRevision, DaybookHidden, BillAdjustment
+    from .models import CuttingBook, QuantityChange, OrderBill, BillCommission, FabricColor, FabricPhoto, TransactionTag, TransactionRevision, DaybookHidden, BillAdjustment
     with transaction.atomic():
         records = []
-        for model in (Workspace, AccountCategory, Account, OpeningEntry, Staff, StageDefinition, Order, OrderStage, OrderFile, FabricColor, CuttingBook, QuantityChange, OrderBill, BillCommission, TransactionTag, Transaction, TransactionRevision, DaybookHidden, BillAdjustment, Event, Notice, RecordChange, Activity):
+        for model in (Workspace, AccountCategory, Account, OpeningEntry, Staff, StageDefinition, Order, OrderStage, OrderFile, FabricColor, FabricPhoto, CuttingBook, QuantityChange, OrderBill, BillCommission, TransactionTag, Transaction, TransactionRevision, DaybookHidden, BillAdjustment, Event, Notice, RecordChange, Activity):
             records.extend(model.objects.filter(owner__isnull=True) if model in (Event, Notice, RecordChange) else model.objects.all())
         data = json.loads(serializers.serialize('json', records))
         for record in data:

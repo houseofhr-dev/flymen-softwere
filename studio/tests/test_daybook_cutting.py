@@ -143,7 +143,7 @@ class DaybookCuttingTests(TestCase):
         text=' '.join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.content)).pages)
         self.assertIn('Ivory',text);self.assertIn('Navy',text)
 
-    def test_staff_colour_creation_is_assigned_order_scoped_and_stage_payment_is_company_only(self):
+    def test_staff_colour_creation_is_assigned_order_scoped_and_stage_payment_requires_distinct_accounts(self):
         order=self.order(); worker=get_user_model().objects.create_user('worker')
         staff=Staff.objects.create(account=Account.objects.create(name='Tailor',kind='staff'),user=worker,role='Follow-up')
         self.client.force_login(worker)
@@ -152,4 +152,4 @@ class DaybookCuttingTests(TestCase):
         result=self.ok('fabric_color.save',{'order':order.pk,'name':'Blue','hex':'#0000ff'},staff=True)
         self.assertNotIn('accounts',result)
         self.assertEqual(self.post('fabric_color.save',{'order':order.pk,'id':FabricColor.objects.get().pk,'name':'Blue','hex':'#000000'},staff=True).status_code,403)
-        self.assertEqual(self.post('stage_expense.save',{**self.payment,'kind':'other','stage':order.stages.first().pk,'from_account':self.customer.pk},staff=True).status_code,400)
+        self.assertEqual(self.post('stage_expense.save',{**self.payment,'kind':'other','stage':order.stages.first().pk,'from_account':self.supplier.pk},staff=True).status_code,400)

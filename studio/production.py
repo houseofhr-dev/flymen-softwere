@@ -109,7 +109,7 @@ def quantity_state(order, books=None, stages=None, changes=None):
 def pricing(order):
     books = list(order.cutting_books.all())
     quantities = quantity_state(order, books)
-    payments = list(order.transactions.filter(kind='payment', void=False))
+    payments = list(order.transactions.filter(kind='payment', void=False, include_in_cost=True))
     total_cost = sum((p.amount for p in payments), ZERO)
     common = sum((p.amount for p in payments if not p.cutting_book_id), ZERO)
     total_quantity = quantities['final']
@@ -155,21 +155,23 @@ def pricing(order):
     if total <= 0 or total > Decimal('999999999999.99'):
         errors.append('The bill total must be positive and below ₹1 trillion.')
     return {'lines': lines, 'expense_total': money(total_cost), 'quantity': total_quantity,
-            'total': money(total), 'errors': errors}
+            'total': money(total), 'errors': errors, 'expense_ids': [p.pk for p in payments]}
 
 
 def payment_options():
     # Staff receive names/IDs needed to record payments, never balances or contact data.
     rows = list(Account.objects.filter(archived=False).values('id', 'name', 'kind'))
-    return {'sources': [{'id': a['id'], 'name': a['name']} for a in rows if a['kind'] == 'company'],
-            'recipients': [{'id': a['id'], 'name': a['name']} for a in rows if a['kind'] != 'company']}
+    return {'sources': [{'id': a['id'], 'name': a['name']} for a in rows],
+            'recipients': [{'id': a['id'], 'name': a['name']} for a in rows]}
 
 
 def details(order, staff=False):
-    books, stages = list(order.cutting_books.all()), list(order.stages.all())
+    from .fabric_colors import serialize as fabric_data
+    palette = {c.pk: fabric_data(c) for c in FabricColor.objects.prefetch_related('photos')}
+    books, stages = list(order.cutting_books.prefetch_related('colors')), list(order.stages.all())
     changes = list(QuantityChange.objects.filter(book__order=order).order_by('id'))
     quantities = quantity_state(order, books, stages, changes)
-    payments = list(order.transactions.filter(kind='payment').select_related('from_account', 'to_account', 'stage__definition'))
+    payments = list(order.transactions.filter(kind='payment').select_related('from_account', 'to_account', 'stage'))
     bill = active_bill(order)
     receipts = list(order.transactions.filter(kind='receipt', void=False))
     received = sum((t.amount for t in receipts), ZERO)
@@ -181,8 +183,8 @@ def details(order, staff=False):
         'progress': sum(s.state == 'done' for s in stages) * 100 // len(stages) if stages else 0,
         'expected': quantities['expected'], 'final': quantities['final'],
         'stage_quantities': quantities['stages'],
-        'colors': list(FabricColor.objects.values('id', 'name', 'hex', 'archived')),
-        'books': [{'colors': list(b.colors.values('id', 'name', 'hex', 'archived')), 'id': b.pk, 'name': b.name, 'sizes': b.sizes, 'rows': b.rows,
+        'colors': list(palette.values()),
+        'books': [{'colors': [palette[c.pk] for c in b.colors.all()], 'id': b.pk, 'name': b.name, 'sizes': b.sizes, 'rows': b.rows,
                    'weight_override': str(b.weight_override) if b.weight_override is not None else '',
                    'weight_reason': b.weight_reason,
                    'row_weight': format(sum((Decimal(r['weight']) for r in b.rows), ZERO), '.3f'),
@@ -193,11 +195,13 @@ def details(order, staff=False):
         'changes': [{'id': c.pk, 'book': c.book_id, 'stage': c.stage_id, 'delta': c.delta, 'reason': c.reason,
                      'void': c.void, 'void_reason': c.void_reason, 'actor': c.created_by, 'date': c.created_at} for c in changes],
         'expenses': [{'id': p.pk, 'number': p.number, 'stage': p.stage_id, 'product': p.cutting_book_id,
-                      'stage_name': p.stage.definition.name if p.stage_id else 'Order',
-                      'kind': p.expense_type or 'other', 'amount': money(p.amount), 'date': p.date,
+                      'stage_name': p.stage.name if p.stage_id else 'Order',
+                      'payment_mode': p.payment_mode, 'include_in_cost': p.include_in_cost, 'kind': p.expense_type or 'other', 'amount': money(p.amount), 'date': p.date,
                       'from_name': p.from_account.name, 'to_name': p.to_account.name, 'notes': p.notes,
                       'actor': p.created_by, 'void': p.void, 'void_reason': p.void_reason} for p in payments],
         'expense_total': money(sum((p.amount for p in payments if not p.void), ZERO)),
+        'credit_total': money(sum((p.amount for p in payments if not p.void and p.payment_mode == 'credit'), ZERO)),
+        'cash_total': money(sum((p.amount for p in payments if not p.void and p.payment_mode == 'cash'), ZERO)),
         'pricing': None if staff else pricing(order),
         'bill': ({'id': bill.pk, 'number': bill.number, 'date': bill.date, 'due_on': bill.due_on,
                   'closed': bill.closed, 'quantity': bill.quantity, 'actor': bill.created_by, 'paid_on': paid_on,
@@ -223,16 +227,15 @@ def reorder(order, item, position):
 def set_stage(order, item, state, actor):
     if state not in ('pending', 'active', 'done'):
         raise ValidationError('Choose a valid stage progress.')
-    if state == 'done' and item.definition.code == 'billing' and order.pricing_mode == 'production' and not active_bill(order):
+    if state == 'done' and item.code == 'billing' and order.pricing_mode == 'production' and not active_bill(order):
         raise ValidationError('Apply the customer bill before completing Billing.')
     if state == 'active':
         OrderStage.objects.filter(order=order, state='active').exclude(pk=item.pk).update(
             state='pending', updated_by=actor.username, updated_at=timezone.now())
-        order.current_stage = item.definition
-        order.status = item.definition.code if item.definition.code in SPECIAL else 'confirmed'
-    elif order.current_stage_id == item.definition_id:
-        order.current_stage = None
+        order.status = item.code if item.code in SPECIAL else 'confirmed'
+    elif item.state == 'active' or order.status == 'ready' and state != 'done':
         order.status = 'confirmed'
+    order.current_stage = None
     item.state = state
     stamp(item, actor)
     if not order.stages.exclude(state='done').exists():
@@ -253,7 +256,7 @@ def mutate(action, data, actor):
         if action == 'production_stage.move':
             checked_order(order, actor, owner_only=True)
             reorder(order, item, data.get('position'))
-            message = f'Stage moved · {item.definition.name} · Position {item.position}'
+            message = f'Stage moved · {item.name} · Position {item.position}'
         elif action == 'production_stage.transfer':
             target = record(OrderStage, data.get('target'))
             if target.order_id != order.pk or target.pk == item.pk:
@@ -261,11 +264,17 @@ def mutate(action, data, actor):
             if data.get('complete') in (True, 'true', 'on', '1'):
                 set_stage(order, item, 'done', actor)
             set_stage(order, target, 'active', actor)
-            message = f'Work transferred · {item.definition.name} → {target.definition.name}'
+            message = f'Work transferred · {item.name} → {target.name}'
         elif action == 'production_stage.save':
+            if 'name' in data and data['name'] != item.name:
+                checked_order(order, actor, owner_only=True)
+                name = text(data['name'], 'Stage name', 80, True)
+                if order.stages.filter(name__iexact=name).exclude(pk=item.pk).exists():
+                    raise ValidationError('Use a different stage name within this order.')
+                item.name = name
             item.notes = text(data.get('notes', item.notes), 'Notes', 3000)
             set_stage(order, item, data.get('state', item.state), actor)
-            message = f'Stage updated · {item.definition.name} · {item.get_state_display()}'
+            message = f'Stage updated · {item.name} · {item.get_state_display()}'
         else:
             raise ValidationError('Unknown stage action.')
     elif action.startswith('cutting.'):
@@ -350,20 +359,21 @@ def mutate(action, data, actor):
             raise ValidationError('Choose a product from this order.')
         note = text(data.get('notes'), 'Expense description', 1000, True)
         form = validate(TransactionForm({'kind': 'payment', 'date': data.get('date'), 'from_account': data.get('from_account'),
-            'to_account': data.get('to_account'), 'amount': data.get('amount'), 'category': ('Travel' if data['kind'] == 'travel' else 'Production') + ' · ' + stage.definition.name[:60],
+            'to_account': data.get('to_account'), 'amount': data.get('amount'), 'category': ('Travel' if data['kind'] == 'travel' else 'Production') + ' · ' + stage.name[:60],
             'notes': note, 'reference': data.get('reference', ''), 'order': order.pk}))
         item = form.save(commit=False)
-        if item.from_account.kind != 'company' or item.to_account.kind == 'company':
-            raise ValidationError('Stage expenses must be paid from a company account to a recipient.')
         if item.date > timezone.localdate():
             raise ValidationError('Record actual payments today or on an earlier date.')
         item.stage, item.cutting_book, item.expense_type = stage, product, data['kind']
         from .daybook import posting, clock
-        item.time = clock(None)
+        item.time = clock(data.get('time'))
+        item.payment_mode = data.get('payment_mode', 'cash')
+        if item.payment_mode not in ('cash', 'credit'):
+            raise ValidationError('Choose Cash or Credit.')
         posting(item)
         stamp(item, actor)
         RecordChange.objects.create(kind='transaction', record_id=item.pk, actor=actor.username, action='save', description=f'Stage expense · {order.number}')
-        message = f'Expense paid · {order.number} · {stage.definition.name} · ₹{money(item.amount)}'
+        message = f'Expense paid · {order.number} · {stage.name} · ₹{money(item.amount)}'
     elif action == 'stage_expense.void':
         item = record(Transaction, data.get('id'))
         if not item.stage_id:
@@ -377,6 +387,22 @@ def mutate(action, data, actor):
         stamp(item, actor)
         RecordChange.objects.create(kind='transaction', record_id=item.pk, actor=actor.username, action='void', description=item.void_reason)
         message = f'Stage expense reversed · {item.number} · {item.void_reason}'
+    elif action == 'costing.expenses':
+        order = checked_order(record(Order, data.get('order')), actor, owner_only=True)
+        editable_pricing(order)
+        ids = data.get('selected')
+        rows = order.transactions.filter(kind='payment', void=False)
+        allowed = set(rows.values_list('pk', flat=True))
+        if not isinstance(ids, list) or any(type(i) is not int for i in ids) or not set(ids) <= allowed:
+            raise ValidationError('Select expenses from this order only.')
+        for item in rows:
+            included = item.pk in ids
+            if item.include_in_cost != included:
+                item.include_in_cost = included
+                stamp(item, actor)
+                RecordChange.objects.create(kind='transaction', record_id=item.pk, actor=actor.username,
+                    action='costing', description='Included in costing' if included else 'Excluded from costing')
+        message = f'Costing expenses saved · {order.number} · {len(set(ids))} selected'
     elif action == 'costing.save':
         book = record(CuttingBook, data.get('id'))
         order = checked_order(book.order, actor, owner_only=True)
@@ -429,7 +455,7 @@ def mutate(action, data, actor):
                         quantity=line['final'], rate=row['rate'], amount=row['amount'])
         order.pricing_mode = 'production'
         order.save(update_fields=['pricing_mode'])
-        stage = order.stages.filter(definition__code='billing').first()
+        stage = order.stages.filter(code='billing').first()
         if stage:
             set_stage(order, stage, 'done', actor)
         message = f'Bill applied · {bill.number} · {order.number} · ₹{money(bill.total)}'
@@ -444,7 +470,7 @@ def mutate(action, data, actor):
             raise ValidationError('Reverse linked customer receipts before reversing this bill.')
         bill.void, bill.void_reason = True, text(data.get('reason'), 'Reason', 300, True)
         stamp(bill, actor)
-        stage = order.stages.filter(definition__code='billing').first()
+        stage = order.stages.filter(code='billing').first()
         if stage:
             set_stage(order, stage, 'pending', actor)
         message = f'Bill reversed · {bill.number} · {bill.void_reason}'

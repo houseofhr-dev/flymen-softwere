@@ -20,10 +20,11 @@ window.createFlymenProduction = function(h) {
     const p = o.production;
     if (!p) return '';
     return `<section class="production-summary" aria-label="Production progress">
-      <div><small>Expected finish</small><strong>${deadline(o)}</strong><span>${dateText(o.due_on, {year:'numeric'})}</span></div>
+      <div><small>Expected finish</small><strong class="${p.days_left<0?'tone-danger':p.days_left<=3?'tone-warning':'tone-info'}">${deadline(o)}</strong><span>${dateText(o.due_on, {year:'numeric'})}</span></div>
       <div><small>Progress</small><strong>${p.progress}%</strong><progress value="${p.done_count}" max="${p.stage_count || 1}" aria-label="Completed stages"></progress><span>${p.done_count} / ${p.stage_count} stages complete</span></div>
       <div><small>Expected pieces</small><strong>${p.expected}</strong><span>From cutting books</span></div>
       <div><small>Current / final</small><strong>${p.final}<em>${sign(p.final-p.expected)}</em></strong><span>After quantity changes</span></div>
+      <div><small>Credit recorded</small><strong class="tone-warning">${money(p.credit_total)}</strong><span>Cash ${money(p.cash_total)}</span></div>
     </section>`;
   }
 
@@ -35,7 +36,7 @@ window.createFlymenProduction = function(h) {
   function expensesTable(o, stageId=null) {
     const rows = o.production.expenses.filter(e=>stageId===null || e.stage===stageId);
     if (!rows.length) return '<p class="quiet-empty">No expenses yet.</p>';
-    return `<div class="table-wrap"><table class="production-expenses"><thead><tr><th>Payment</th><th>Stage / type</th><th class="numeric">Amount</th><th></th></tr></thead><tbody>${rows.map(e=>`<tr class="${e.void?'reversed':''}"><td><strong>${esc(e.to_name)}</strong><small>${dateText(e.date)} · ${esc(e.from_name)}</small><p>${esc(e.notes)}</p><small>${esc(e.actor)}${e.void?' · Reversed: '+esc(e.void_reason):''}</small></td><td>${esc(e.stage_name)}<small>${e.kind==='travel'?'Travel':'Other'}</small></td><td class="numeric">${money(e.amount)}</td><td>${!e.void && e.stage && canWork(o) && !h.staff ? button('Reverse','reverse-stage-expense',attrs(o,e)) : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="table-wrap"><table class="production-expenses"><thead><tr><th>Payment</th><th>Stage / type</th><th class="numeric">Amount</th><th></th></tr></thead><tbody>${rows.map(e=>`<tr class="${e.void?'reversed':''}"><td><strong>${esc(e.to_name)}</strong><small>${dateText(e.date)} · ${esc(e.from_name)}</small><p>${esc(e.notes)}</p><small>${esc(e.actor)}${e.void?' · Reversed: '+esc(e.void_reason):''}</small></td><td>${esc(e.stage_name)}<small>${e.kind==='travel'?'Travel':'Other'} · <span class="${e.payment_mode==='credit'?'tone-warning':'tone-info'}">${e.payment_mode==='credit'?'Credit':'Cash'}</span>${!e.include_in_cost?' · Excluded from cost':''}</small></td><td class="numeric">${money(e.amount)}</td><td>${!e.void && e.stage && canWork(o) && !h.staff ? button('Reverse','reverse-stage-expense',attrs(o,e)) : ''}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
   function pricingTable(lines) {
@@ -44,7 +45,7 @@ window.createFlymenProduction = function(h) {
 
   function costingPanel(o) {
     const p = o.production;
-    return `<div class="production-section"><div class="production-section-head"><h3>Order expenses</h3><strong>${money(p.expense_total)}</strong></div>${expensesTable(o)}
+    return `<div class="production-section"><div class="production-section-head"><h3>Order expenses</h3><strong>${money(p.expense_total)}</strong></div>${costSelection(o)}
       ${!h.staff ? `<div class="production-section-head"><h3>Cost per product</h3><small>Shared expenses are split by final pieces</small></div>${pricingTable(p.pricing.lines)}
       <div class="product-cost-actions">${p.books.map(b=>button('Price '+esc(b.name), 'edit-costing', attrs(o,b),false)).join('')}</div>
       ${p.pricing.errors.length?`<p class="form-hint">${esc(p.pricing.errors.join(' '))}</p>`:''}<div class="production-total"><span>Calculated bill</span><strong>${money(p.pricing.total)}</strong></div>` : '<p class="record-by">The owner manages selling prices and commissions.</p>'}</div>`;
@@ -64,7 +65,7 @@ window.createFlymenProduction = function(h) {
     if (!s) return '<p class="quiet-empty">Add a stage to begin.</p>';
     const p = o.production, q = p.stage_quantities[s.id] || {before:0,change:0,after:0};
     const changes = p.changes.filter(c=>c.stage===s.id), work = canWork(o);
-    return `<div class="stage-title"><div><h3>${s.position}. ${esc(s.name)}</h3><p>${s.state==='active'?'In progress':s.state==='done'?'Complete':'Pending'}</p></div><div class="heading-actions">${work?button('Update','production-stage-edit',attrs(o,s)) + button('Transfer','production-transfer',attrs(o,s)) + (!h.staff?button('Move','production-stage-move',attrs(o,s))+(!s.code?button('Remove','remove-order-stage',attrs(o,s)):''):''):''}</div></div>
+    return `<div class="stage-title"><div><h3>${s.position}. ${esc(s.name)}</h3><p>${s.state==='active'?'In progress':s.state==='done'?'Complete':'Pending'}</p></div><div class="heading-actions">${work?button('Update','production-stage-edit',attrs(o,s)) + button('Transfer','production-transfer',attrs(o,s)) + (!h.staff?button('Move','production-stage-move',attrs(o,s))+button('Remove','remove-order-stage',attrs(o,s)):''):''}</div></div>
       ${s.notes?`<p class="order-notes">${esc(s.notes)}</p>`:''}
       ${s.code==='cutting'?cuttingPanel(o):s.code==='costing'?costingPanel(o):s.code==='billing'?billingPanel(o):''}
       <div class="production-section"><div class="production-section-head"><h3>Quantity</h3>${work&&!p.bill&&p.books.length?button('Adjust pieces','adjust-quantity',attrs(o,s)):''}</div>
@@ -91,11 +92,35 @@ window.createFlymenProduction = function(h) {
   }
 
   const combo=(name,title)=>`<div class="field"><label for="expense-${name}">${title}</label><div class="search-select"><input id="expense-${name}" name="${name}_search" role="combobox" aria-label="${title}" aria-controls="expense-${name}-options" aria-expanded="false" aria-autocomplete="list" autocomplete="off" required><input type="hidden" name="${name}"><div class="select-options" id="expense-${name}-options" role="listbox" hidden></div></div></div>`;
-  function wireCombo(el,name,choices){const input=el.elements[name+'_search'];const choose=item=>{input.setCustomValidity(item?'':'Select an existing account.');el.elements[name].value=item?.id||'';};pickers.push(window.FlymenCombobox(input,el.querySelector('#expense-'+name+'-options'),()=>choices.map(a=>({id:a.id,label:a.name})),choose));input.addEventListener('input',()=>choose(choices.find(a=>a.name.toLocaleLowerCase()===input.value.trim().toLocaleLowerCase())));}
-  function expenseForm(orderId,stageId){const o=order(orderId),s=o.stages.find(s=>s.id===Number(stageId));const choices=h.staff?h.state().expense_accounts:{sources:h.state().accounts.filter(a=>!a.archived&&a.kind==='company'),recipients:h.state().accounts.filter(a=>!a.archived&&a.kind!=='company')};
-    const el=customForm('Add expense · '+s.name, select('kind','Expense type',[['travel','Travel'],['other','Other']],'other')+field('date','Payment date','date',h.state().today,'required')+combo('from_account','Paid from')+combo('to_account','Paid to')+field('amount','Amount (₹)','number','','required min="0.01" step="0.01"')+select('product','Allocate to',[['','All products'],...o.production.books.map(b=>[b.id,b.name])],'',false)+field('notes','Description','textarea','','required maxlength="1000" rows="2"')+'<p class="span-2 form-hint">Saving immediately records a payment and changes the selected account balances.</p>', 'stage_expense.save',el=>({...Object.fromEntries(new FormData(el)),stage:s.id}));
-    wireCombo(el,'from_account',choices.sources);wireCombo(el,'to_account',choices.recipients);
+  function wireCombo(el,name,choices){const input=el.elements[name+'_search'];const choose=item=>{input.setCustomValidity(item?'':'Select an existing account.');el.elements[name].value=item?.id||'';el.dispatchEvent(new Event('change',{bubbles:true}));};pickers.push(window.FlymenCombobox(input,el.querySelector('#expense-'+name+'-options'),()=>choices.map(a=>({id:a.id,label:a.name})),choose));input.addEventListener('input',()=>choose(choices.find(a=>a.name.toLocaleLowerCase()===input.value.trim().toLocaleLowerCase())));}
+  let expenseDraft=null;const costDrafts=new Map();
+  const efield=(...args)=>field(...args).replaceAll('id="field-','id="expense-field-').replaceAll('for="field-','for="expense-field-');
+  const eselect=(...args)=>select(...args).replaceAll('id="field-','id="expense-field-').replaceAll('for="field-','for="expense-field-');
+  function costSelection(o){
+    if(h.staff)return expensesTable(o);
+    const p=o.production,rows=p.expenses,locked=!!p.bill||!canWork(o);if(locked)costDrafts.delete(o.id);const selected=costDrafts.get(o.id)||rows.filter(e=>e.include_in_cost&&!e.void).map(e=>e.id);const total=rows.filter(e=>selected.includes(e.id)&&!e.void).reduce((sum,e)=>sum+BigInt(e.amount.replace('.','')),0n);
+    return `<form id="costing-selection-form" data-order="${o.id}" ${costDrafts.has(o.id)?'data-dirty="true"':''}><p class="form-error hidden" role="alert"></p><div class="table-wrap"><table class="production-expenses"><thead><tr><th>Use</th><th>Payment / stage</th><th>Mode</th><th class="numeric">Amount</th></tr></thead><tbody>${rows.map(e=>`<tr class="${e.void?'reversed':''}"><td><input type="checkbox" name="expense" value="${e.id}" aria-label="Include ${esc(e.number)}" ${selected.includes(e.id)&&!e.void?'checked':''} ${locked||e.void?'disabled':''}></td><td><strong>${esc(e.to_name)}</strong><small>${esc(e.number)} · ${esc(e.stage_name)} · ${dateText(e.date)}</small><p>${esc(e.notes)}</p><small>${esc(e.actor)}${e.void?' · Reversed':''}</small></td><td><span class="badge ${e.payment_mode==='credit'?'tone-warning':'tone-info'}">${e.payment_mode==='credit'?'Credit':'Cash'}</span></td><td class="numeric">${money(e.amount)}</td></tr>`).join('')||'<tr><td colspan="4">No expenses yet.</td></tr>'}</tbody></table></div><div class="cost-selection-footer"><span>Selected for cost <strong id="selected-cost-total">${money(String(total/100n)+'.'+String(total%100n).padStart(2,'0'))}</strong></span>${!locked&&rows.some(e=>!e.void)?'<button type="submit" class="button">Save selection</button>':''}</div><p class="record-by">${locked?'Applied bill pricing is fixed.':'Select the expenses to include. Account balances stay unchanged.'}</p></form>`;
   }
+  function expensePage(o,stageId){
+    const s=o.stages.find(s=>s.id===Number(stageId));if(!s||!canWork(o))return h.heading('Stage unavailable','',`<a class="button" href="#orders/${o.id}">Order</a>`);
+    if(!expenseDraft||expenseDraft.key!==location.hash)expenseDraft={key:location.hash,date:h.state().today,time:new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata',hour12:false}).slice(0,5),kind:'other',payment_mode:'cash',from_account:'',to_account:'',amount:'',product:'',reference:'',notes:''};
+    const d=expenseDraft;
+    return h.heading('Payment','',`<a class="button" href="#orders/${o.id}">Order</a>`)+`<p class="record-by">${esc(o.number)} · ${esc(s.name)}</p><section class="panel editor-panel"><form id="stage-expense-form" data-order="${o.id}" data-stage="${s.id}"><p class="form-error hidden" role="alert"></p><div class="form-grid">${efield('amount','Amount (₹)','number',d.amount,'required min="0.01" step="0.01"')}${eselect('payment_mode','Cash / credit',[['cash','Cash'],['credit','Credit']],d.payment_mode)}${efield('date','Date','date',d.date,'required')}${efield('time','Time · IST','time',d.time,'required')}${combo('from_account','From account')}${combo('to_account','To account')}${!h.staff?'<div id="expense-preview" class="posting-preview span-2"></div>':''}${eselect('kind','Expense type',[['travel','Travel'],['other','Other']],d.kind)}${eselect('product','Allocate to',[['','All products'],...o.production.books.map(b=>[b.id,b.name])],d.product,false)}${efield('reference','Reference / UTR','text',d.reference,'maxlength="120"')}${efield('notes','Description','textarea',d.notes,'required maxlength="1000" rows="2"')}</div><p class="record-by">Cash and credit post the same payment. Credit is also totalled on this order.</p><div class="form-actions"><a class="button" href="#orders/${o.id}">Cancel</a><button class="button primary" type="submit">Save payment</button></div></form></section>`;
+  }
+  function mount(){
+    closePickers();
+    const cost=document.querySelector('#costing-selection-form');
+    if(cost){const o=order(cost.dataset.order),key=crypto.randomUUID();cost.addEventListener('change',()=>{cost.dataset.dirty='true';const ids=[...cost.querySelectorAll('[name=expense]:checked')].map(i=>Number(i.value));costDrafts.set(o.id,ids);const cents=o.production.expenses.filter(e=>ids.includes(e.id)&&!e.void).reduce((sum,e)=>sum+BigInt(e.amount.replace('.','')),0n);document.querySelector('#selected-cost-total').textContent=money(String(cents/100n)+'.'+String(cents%100n).padStart(2,'0'));});cost.addEventListener('submit',async e=>{e.preventDefault();const button=cost.querySelector('[type=submit]');if(!button)return;button.disabled=true;const selected=[...cost.querySelectorAll('[name=expense]:checked:not(:disabled)')].map(i=>Number(i.value));const inputs=[...cost.querySelectorAll('[name=expense]:not(:disabled)')];inputs.forEach(i=>i.disabled=true);try{await save('costing.expenses',{order:o.id,selected},key);costDrafts.delete(o.id);h.render();}catch(err){const error=document.querySelector('#costing-selection-form .form-error');error.textContent=err.message;error.classList.remove('hidden');}finally{button.disabled=false;inputs.forEach(i=>i.disabled=false);}});}
+    const f=document.querySelector('#stage-expense-form');if(!f){expenseDraft=null;return;}
+    const o=order(f.dataset.order),choices=h.staff?h.state().expense_accounts:{sources:h.state().accounts.filter(a=>!a.archived),recipients:h.state().accounts.filter(a=>!a.archived)};const requestId=crypto.randomUUID();
+    const capture=()=>{for(const key of ['date','time','kind','payment_mode','from_account','to_account','amount','product','reference','notes'])expenseDraft[key]=f.elements[key].value;};
+    function preview(){capture();if(h.staff)return;let amount;try{const [whole,part='']=String(expenseDraft.amount||'0').split('.');amount=BigInt(whole||'0')*100n+BigInt((part+'00').slice(0,2));}catch{return;}
+      document.querySelector('#expense-preview').innerHTML=['from','to'].map((side,index)=>{const a=h.state().accounts.find(a=>a.id===Number(expenseDraft[side+'_account']));if(!a)return '<div><small>Select an account</small></div>';const negative=a.balance.startsWith('-'),digits=BigInt(a.balance.replace('-','').replace('.','')),before=negative?-digits:digits,after=before+(index?amount:-amount),absolute=after<0n?-after:after;return `<div><small>${esc(a.name)}</small><strong>${money(a.balance)} → ${money((after<0n?'-':'')+String(absolute/100n)+'.'+String(absolute%100n).padStart(2,'0'))}</strong></div>`;}).join('');}
+    for(const [name,options] of [['from_account',choices.sources],['to_account',choices.recipients]]){f.elements[name].value=expenseDraft[name];f.elements[name+'_search'].value=options.find(a=>a.id===Number(expenseDraft[name]))?.name||'';wireCombo(f,name,options);}
+    f.addEventListener('input',preview);f.addEventListener('change',preview);preview();
+    f.addEventListener('submit',async e=>{e.preventDefault();capture();const submit=f.querySelector('[type=submit]');submit.disabled=true;try{await save('stage_expense.save',{...expenseDraft,stage:Number(f.dataset.stage)},requestId);expenseDraft=null;location.hash='orders/'+o.id;}catch(err){const error=document.querySelector('#stage-expense-form .form-error');error.textContent=err.message;error.classList.remove('hidden');}finally{submit.disabled=false;}});
+  }
+
   function quantityForm(orderId,stageId){const o=order(orderId);formModal('Adjust pieces','quantity.add',select('book','Product',o.production.books.map(b=>[b.id,`${b.name} · ${b.final} current`]))+field('delta','Pieces added / removed','number','-1','required step="1" min="-1000000" max="1000000"')+field('reason','Reason','textarea','','required maxlength="500" rows="2"')+`<input type="hidden" name="stage" value="${stageId}">`,{},'Use a negative number for a reduction.');}
 
   function costingForm(orderId,bookId){const o=order(orderId),b=o.production.books.find(b=>b.id===Number(bookId));if(o.production.bill){notify('Reverse the bill before changing prices.');return;}
@@ -109,15 +134,15 @@ window.createFlymenProduction = function(h) {
   function applyBill(orderId){const o=order(orderId),p=o.production.pricing;if(p.errors.length){notify(p.errors.join(' '));return;}formModal('Apply bill','bill.apply',field('date','Bill date','date',h.state().today,'required')+field('due_on','Payment due (optional)','date','','')+`<input type="hidden" name="order" value="${o.id}"><p class="span-2 form-hint">${p.quantity} pieces · ${money(p.total)} will be added to ${esc(o.customer_name)}’s balance. Commission becomes payable to the selected staff.</p>`);}
   function reason(title,action,id){formModal(title,action,field('reason','Reason','textarea','','required maxlength="240" rows="3"'),{id});}
   const actions={
-    'add-stage-expense':t=>expenseForm(t.dataset.order,t.dataset.id), 'adjust-quantity':t=>quantityForm(t.dataset.order,t.dataset.id),
+    'add-stage-expense':t=>{location.hash='orders/'+t.dataset.order+'/expense/'+t.dataset.id;}, 'adjust-quantity':t=>quantityForm(t.dataset.order,t.dataset.id),
     'edit-costing':t=>costingForm(t.dataset.order,t.dataset.id), 'apply-bill':t=>applyBill(t.dataset.order),
     'reverse-stage-expense':t=>reason('Reverse payment','stage_expense.void',t.dataset.id),
     'reverse-quantity':t=>reason('Reverse quantity change','quantity.void',t.dataset.id),
     'reverse-bill':t=>reason('Reverse bill','bill.void',t.dataset.id),
     'production-receipt':t=>{const o=order(t.dataset.order);h.receipt?.({kind:'receipt',order:o.id,from_account:o.customer,category:'Bill payment'});},
-    'production-stage-edit':t=>{const o=order(t.dataset.order),s=o.stages.find(s=>s.id===Number(t.dataset.id));formModal(s.name,'production_stage.save',select('state','Progress',[['pending','Pending'],['active','In progress'],['done','Complete']],s.state)+field('notes','Stage notes','textarea',s.notes,'maxlength="3000" rows="3"'),s);},
+    'production-stage-edit':t=>{const o=order(t.dataset.order),s=o.stages.find(s=>s.id===Number(t.dataset.id));formModal(s.name,'production_stage.save',(!h.staff?field('name','Stage name','text',s.name,'required maxlength="80"'):'')+select('state','Progress',[['pending','Pending'],['active','In progress'],['done','Complete']],s.state)+field('notes','Stage notes','textarea',s.notes,'maxlength="3000" rows="3"'),s);},
     'production-stage-move':t=>{const o=order(t.dataset.order),s=o.stages.find(s=>s.id===Number(t.dataset.id));formModal('Move '+s.name,'production_stage.move',select('position','Position',o.stages.map((r,i)=>[i+1,`${i+1} · ${r.name}`]),s.position),s);},
     'production-transfer':t=>{const o=order(t.dataset.order),s=o.stages.find(s=>s.id===Number(t.dataset.id));formModal('Transfer work','production_stage.transfer',select('target','Move work to',o.stages.filter(v=>v.id!==s.id).map(v=>[v.id,`${v.position}. ${v.name}`]))+`<label class="span-2 checkbox-label"><input name="complete" type="checkbox" checked> Complete ${esc(s.name)}</label>`,s);},
   };
-  return {summary,stage,deadline,actions};
+  return {summary,stage,deadline,actions,expensePage,mount};
 };

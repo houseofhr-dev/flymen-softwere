@@ -139,6 +139,8 @@ class Transaction(AuditedRecord):
     affect_from = models.BooleanField(default=True)
     affect_to = models.BooleanField(default=True)
     posting_balances = models.JSONField(default=dict)
+    payment_mode = models.CharField(max_length=6, choices=[('cash', 'Cash'), ('credit', 'Credit')], default='cash')
+    include_in_cost = models.BooleanField(default=True)
 
     class Meta:
         ordering = ['-date', '-id']
@@ -220,14 +222,16 @@ class OpeningEntry(models.Model):
 
 class OrderStage(AuditedRecord):
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='stages')
-    definition = models.ForeignKey(StageDefinition, on_delete=models.PROTECT, related_name='order_stages')
+    definition = models.ForeignKey(StageDefinition, null=True, blank=True, on_delete=models.PROTECT, related_name='order_stages')
+    name = models.CharField(max_length=80, default='Stage')
+    code = models.CharField(max_length=10, blank=True, default='', choices=[('', 'Custom'), ('cutting', 'Cutting'), ('costing', 'Costing'), ('billing', 'Billing')])
     position = models.PositiveIntegerField(default=0)
     state = models.CharField(max_length=15, choices=[('pending', 'Pending'), ('active', 'In progress'), ('done', 'Complete')], default='pending')
     notes = models.TextField(max_length=3000, blank=True)
 
     class Meta:
         ordering = ['position', 'id']
-        constraints = [models.UniqueConstraint(fields=['order', 'definition'], name='one_stage_per_order')]
+        constraints = [models.UniqueConstraint(fields=['order', 'code'], condition=~Q(code=''), name='one_builtin_per_order')]
 
 
 def order_file_path(instance, filename):
@@ -312,7 +316,8 @@ class BillCommission(models.Model):
 
 class FabricColor(AuditedRecord):
     name = models.CharField(max_length=60, unique=True)
-    hex = models.CharField(max_length=7, default='#808080')
+    hex = models.CharField(max_length=7, default='#808080', blank=True)
+    upload_key = models.UUIDField(null=True, blank=True, unique=True)
     archived = models.BooleanField(default=False)
 
     class Meta:
@@ -351,3 +356,16 @@ class BillAdjustment(models.Model):
     notes = models.CharField(max_length=500, blank=True)
     actor = models.CharField(max_length=150)
     created_at = models.DateTimeField(default=timezone.now)
+
+
+def fabric_photo_path(instance, filename):
+    from uuid import uuid4
+    return f'fabrics/{instance.fabric_id}/{uuid4().hex}.jpg'
+
+
+class FabricPhoto(models.Model):
+    fabric = models.ForeignKey(FabricColor, on_delete=models.CASCADE, related_name='photos')
+    file = models.FileField(upload_to=fabric_photo_path)
+    uploaded_by = models.CharField(max_length=150)
+    uploaded_at = models.DateTimeField(default=timezone.now)
+    size = models.PositiveIntegerField()

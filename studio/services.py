@@ -246,7 +246,7 @@ def snapshot(month=None, user=None):
             running += row['amount']
             entries.append({**{k: v for k, v in row.items() if k != 'sort'}, 'amount': fixed(row['amount']), 'balance': fixed(running), 'receipt': fixed(max(row['amount'], ZERO)), 'payment': fixed(max(-row['amount'], ZERO))})
         account_rows.append({**model_to_dict(a), **type_details(a), 'category_name': a.category.name if a.category_id else 'Others', 'balance': fixed(balances[a.pk]), 'ledger': entries})
-    from .orders import details, catalogue
+    from .orders import details
     order_rows = [{**model_to_dict(o, exclude=['assigned_staff']), **details(o), 'number': o.number, 'customer_name': o.customer.name,
                    'assigned_staff': [s.pk for s in o.assigned_staff.all()],
                    'assigned_names': [s.account.name for s in o.assigned_staff.all()],
@@ -266,7 +266,7 @@ def snapshot(month=None, user=None):
                            'username': s.user.username if s.user_id else '', 'has_login': bool(s.user_id)})
     result = {
         'revision': workspace.revision, 'settings': model_to_dict(workspace), 'today': today.isoformat(),
-        'month': start.strftime('%Y-%m'), 'accounts': account_rows, 'orders': order_rows, 'stage_catalogue': catalogue(), 'staff': staff_rows,
+        'month': start.strftime('%Y-%m'), 'accounts': account_rows, 'orders': order_rows, 'staff': staff_rows,
         'journal_entries': journal,
         'transactions': [{**model_to_dict(t), 'revisions': [{'snapshot': r.snapshot, 'actor': r.actor, 'changed_at': r.changed_at} for r in t.revisions.all()], 'number': t.number, 'from_name': t.from_account.name,
                           'to_name': t.to_account.name, 'order_number': t.order.number if t.order else ''} for t in transactions],

@@ -44,7 +44,7 @@
   const search = placeholder => `<div class="search-box">${icon('search')}<input type="search" data-filter="search" value="${esc(filters.search || '')}" placeholder="${placeholder}" aria-label="${placeholder}"></div>`;
   const filterSelect = (name, choices) => `<select data-filter="${name}" aria-label="Filter ${name}">${choices.map(([v,t])=>`<option value="${v}" ${filters[name]===v?'selected':''}>${t}</option>`).join('')}</select>`;
   function matches(row, names){const term=(filters.search||'').toLowerCase();return !term||names.some(n=>String(row[n]||'').toLowerCase().includes(term));}
-  function stat(title,value,note,symbol){return `<div class="stat"><div class="stat-label">${title}${icon(symbol)}</div><div class="stat-value">${esc(value)}</div><div class="stat-note">${note}</div></div>`;}
+  function stat(title,value,note,symbol){return `<div class="stat"><div class="stat-label">${title}${icon(symbol)}</div><div class="stat-value ${symbol==='receipt'?'tone-success':symbol==='transactions'?'tone-info':''}">${esc(value)}</div><div class="stat-note">${note}</div></div>`;}
 
   function paymentsTable(rows){
     if(!rows.length)return empty('No payments yet','Your recorded payments appear here.','','','transactions');
@@ -161,7 +161,7 @@
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();const day=e.target.closest('[data-action="select-day"]');if(e.key==='Enter'&&day){e.preventDefault();selectedDay=day.dataset.date;eventForm();}});
   $('#today-label').textContent=dateText(document.body.dataset.today,{weekday:'short',year:'numeric'});
   let calendarRefreshBusy=false;
-  async function refreshSharedPlanning(){if(calendarRefreshBusy||!state||!['calendar','orders','transactions'].includes(currentPage)||dialog.open||document.querySelector('#cutting-product-form,#transaction-entry-form,#transaction-close-form')||document.hidden)return;calendarRefreshBusy=true;try{await refresh(true);}catch(err){$('#save-status').textContent='Refresh to reconnect';}finally{calendarRefreshBusy=false;}}
+  async function refreshSharedPlanning(){if(calendarRefreshBusy||!state||!['calendar','orders','transactions'].includes(currentPage)||dialog.open||document.querySelector('#cutting-product-form,#transaction-entry-form,#transaction-close-form,#stage-expense-form,#costing-selection-form[data-dirty]')||document.hidden)return;calendarRefreshBusy=true;try{await refresh(true);}catch(err){$('#save-status').textContent='Refresh to reconnect';}finally{calendarRefreshBusy=false;}}
   window.addEventListener('focus',refreshSharedPlanning);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSharedPlanning();});
   setInterval(refreshSharedPlanning,15000);

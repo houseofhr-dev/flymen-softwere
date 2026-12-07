@@ -37,7 +37,7 @@ def snapshot(user, month=None):
             received += row.amount
         transactions.append({'id': row.pk, 'number': row.number, 'date': row.date, 'amount': fixed(row.amount),
             'direction': 'received' if incoming else 'paid', 'category': row.category, 'reference': row.reference,
-            'notes': row.notes, 'void': row.void, 'void_reason': row.void_reason,
+            'payment_mode': row.payment_mode, 'notes': row.notes, 'void': row.void, 'void_reason': row.void_reason,
             'order_number': row.order.number if row.order_id in order_ids else ''})
     from .planning import rows as planning_rows
     events = planning_rows(Event, user)

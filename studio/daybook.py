@@ -147,8 +147,11 @@ def mutate(action, data, actor):
         # Existing postings retain their balance rules unless the tag selection changes.
         if original and set(original['tags']) == set(item.tags):
             item.affect_from, item.affect_to = original['affect_from'], original['affect_to']
-        if item.stage_id and (item.kind != 'payment' or item.from_account.kind != 'company' or item.to_account.kind == 'company' or not item.affect_from or not item.affect_to):
-            raise ValidationError('Stage expenses must remain actual company payments with both balances affected.')
+        item.payment_mode = data.get('payment_mode', original['payment_mode'] if original else 'cash')
+        if item.payment_mode not in ('cash', 'credit') or item.payment_mode == 'credit' and item.kind != 'payment':
+            raise ValidationError('Choose Cash or Credit for payments; receipts and transfers use Cash.')
+        if item.stage_id and (item.kind != 'payment' or not item.affect_from or not item.affect_to):
+            raise ValidationError('Stage expenses must remain payments with both balances affected.')
         if item.order_id and item.kind == 'receipt':
             bill = active_bill(item.order)
             if not item.affect_from or not item.affect_to:
