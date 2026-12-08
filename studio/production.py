@@ -49,9 +49,11 @@ def text(value, label, limit=500, required=False):
 
 def checked_order(order, actor, owner_only=False, writable=True):
     staff = employee_for(actor)
-    if staff and (owner_only or staff.archived or not staff.login_enabled or not actor.is_active or
+    if staff and (order.archived or owner_only or staff.archived or not staff.login_enabled or not actor.is_active or
                   not order.assigned_staff.filter(pk=staff.pk).exists() or order.status in ('draft', 'cancelled')):
         raise PermissionDenied('This action is unavailable for this staff login or order.')
+    if writable:
+        order.require_active()
     if writable and order.status in ('draft', 'cancelled', 'delivered'):
         raise ValidationError('Reopen or confirm the order before changing production.')
     return order
@@ -462,6 +464,7 @@ def mutate(action, data, actor):
     elif action == 'bill.void':
         bill = record(OrderBill, data.get('id'))
         order = checked_order(bill.order, actor, owner_only=True, writable=False)
+        order.require_active()
         if bill.closed or bill.write_off:
             raise ValidationError('Reopen the bill before reversing it.')
         if bill.void:

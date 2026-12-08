@@ -19,7 +19,7 @@ def member(user):
 
 
 def visible_orders(staff):
-    return staff.assigned_orders.exclude(status__in=['draft', 'cancelled']).select_related('customer', 'current_stage').prefetch_related('stages__definition', 'files', 'assigned_staff__account', 'cutting_books', 'bills')
+    return staff.assigned_orders.filter(archived=False).exclude(status__in=['draft', 'cancelled']).select_related('customer', 'current_stage').prefetch_related('stages__definition', 'files', 'assigned_staff__account', 'cutting_books', 'bills')
 
 
 def snapshot(user, month=None):

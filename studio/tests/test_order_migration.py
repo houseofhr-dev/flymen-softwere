@@ -35,4 +35,5 @@ class OrderStageMigrationTests(TransactionTestCase):
             self.assertEqual(str(row.amount),'123.45');self.assertEqual(row.stage_id,first.pk)
             self.assertEqual(row.payment_mode,'cash');self.assertTrue(row.include_in_cost)
         finally:
-            MigrationExecutor(connection).migrate(after)
+            executor=MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())

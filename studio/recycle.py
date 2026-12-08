@@ -1,13 +1,25 @@
 """Recycle existing records while protecting the ledger and linked staff accounts."""
-from django.core.exceptions import ValidationError
-from .models import Account, Staff, Event, Notice
+from django.core.exceptions import ValidationError, PermissionDenied
+from django.db import transaction
+from django.db.models import Q
+from .models import Account, Staff, Event, Notice, Order, RecordChange
 
-MODELS = {'account': Account, 'staff': Staff, 'event': Event, 'notice': Notice}
+MODELS = {'account': Account, 'staff': Staff, 'event': Event, 'notice': Notice, 'order': Order}
 
 
 def deletion_reason(item):
     if not item.archived:
         return 'Move this record to the recycle bin first.'
+    if isinstance(item, Order):
+        if item.transactions.exists() or item.bills.exists() or item.quantity is not None or item.unit_price is not None:
+            return 'Financial history is protected, including reversed entries. Restore the order to use it again.'
+        work_history = RecordChange.objects.filter(kind='order', record_id=item.pk).filter(
+            Q(action__startswith='production_stage.') | Q(action__startswith='cutting.') |
+            Q(action__startswith='quantity.') | Q(action__startswith='costing.') | Q(action__startswith='bill.') |
+            Q(action='save', description__startswith='Stage updated'))
+        if item.cutting_books.exists() or item.stages.exclude(state='pending').exists() or item.stages.exclude(notes='').exists() or item.stages.filter(quantity_changes__isnull=False).exists() or work_history.exists():
+            return 'Production history is protected. Restore the order to use it again.'
+        return ''
     account = item.account if isinstance(item, Staff) else item if isinstance(item, Account) else None
     if account:
         staff = item if isinstance(item, Staff) else getattr(account, 'staff_profile', None)
@@ -38,14 +50,29 @@ def items(actor=None):
             allowed = editable(event, actor) if actor else True
             rows.append({'id': event.pk, 'kind': kind, 'name': event.title, 'can_delete': allowed, 'reason': '' if allowed else 'Only its author or an owner can manage this item.',
                          'scope': 'personal' if event.owner_id else 'company', 'deleted_by': event.deleted_by, 'deleted_at': event.deleted_at})
+    from .access import employee_for
+    if not employee_for(actor):
+        for order in Order.objects.filter(archived=True).order_by('-deleted_at', '-pk'):
+            reason = deletion_reason(order)
+            rows.append({'id': order.pk, 'kind': 'order', 'name': f'{order.number} · {order.title}',
+                         'can_delete': not reason, 'reason': reason, 'deletion_reason': order.deletion_reason,
+                         'deleted_by': order.deleted_by, 'deleted_at': order.deleted_at})
     return rows
 
 
-def remove(item):
+def remove(item, order_confirmed=False):
     reason = deletion_reason(item)
     if reason:
         raise ValidationError(reason)
-    if isinstance(item, Staff):
+    if isinstance(item, Order):
+        if not order_confirmed:
+            raise ValidationError('Delete orders individually with their order ID confirmation.')
+        files = [(f.file.storage, f.file.name) for f in item.files.all()]
+        item.delete()
+        # Never remove media before the database transaction succeeds.
+        for storage, path in files:
+            transaction.on_commit(lambda storage=storage, path=path: storage.delete(path), robust=True)
+    elif isinstance(item, Staff):
         account = item.account
         user = item.user
         item.delete()
@@ -77,3 +104,31 @@ def move(item, trashed):
     if staff and staff.user_id:
         staff.user.is_active = not trashed and staff.login_enabled
         staff.user.save(update_fields=['is_active'])
+
+
+def order_action(operation, data, actor):
+    from .access import employee_for
+    from .services import record
+    from .production import text
+    if not actor or not actor.is_active or employee_for(actor):
+        raise PermissionDenied('Only owners can delete or restore orders.')
+    item = record(Order, data.get('id'))
+    if operation == 'restore':
+        move(item, False)
+        return f'Order restored · {item.number}'
+    if operation not in ('trash', 'delete'):
+        raise ValidationError('Use Delete order with an order ID confirmation.')
+    if str(data.get('confirm_number', '')).strip() != item.number:
+        raise ValidationError('Type the exact order ID to confirm.')
+    reason = text(data.get('reason'), 'Deletion reason', 300, True)
+    if len(reason) < 3:
+        raise ValidationError('Enter a deletion reason of at least 3 characters.')
+    number = item.number
+    if operation == 'delete':
+        remove(item, order_confirmed=True)
+        return f'Order permanently deleted · {number} · {reason}'
+    item.require_active()
+    item.deletion_reason = reason
+    item.save(update_fields=['deletion_reason'])
+    move(item, True)
+    return f'Order moved to recycle bin · {number} · {reason}'

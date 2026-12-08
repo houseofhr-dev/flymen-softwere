@@ -108,6 +108,7 @@ def mutate(action, data, actor):
         return f'{len(set(keys))} entries cleared · balances unchanged'
     if action in ('bill.close', 'bill.reopen'):
         bill = record(OrderBill, data.get('id'))
+        bill.order.require_active()
         if bill.void:
             raise ValidationError('A reversed bill cannot be closed.')
         reason = text(data.get('reason'), 'Reason', 500, True)
@@ -132,6 +133,8 @@ def mutate(action, data, actor):
         original = model_to_dict(previous) if previous else None
         if previous:
             assert_visible(previous)
+            if previous.order_id:
+                previous.order.require_active()
             if previous.void:
                 raise ValidationError('A reversed entry cannot be edited.')
             if str(data.get('order') or '') != str(previous.order_id or ''):
@@ -172,6 +175,8 @@ def mutate(action, data, actor):
         return f'{item.get_kind_display()} saved · {item.number}'
     if action == 'transaction.void':
         item = record(Transaction, data.get('id'))
+        if item.order_id:
+            item.order.require_active()
         assert_visible(item)
         reason = text(data.get('reason'), 'Reason', 240, True)
         if len(reason) < 3 or item.void:

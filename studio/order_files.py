@@ -19,7 +19,7 @@ LIMIT = 25 * 1024 * 1024
 
 def accessible(order, user):
     staff = employee_for(user)
-    if staff and (staff.archived or not staff.login_enabled or not user.is_active or
+    if staff and (order.archived or staff.archived or not staff.login_enabled or not user.is_active or
                   order.status in ('draft', 'cancelled') or not order.assigned_staff.filter(pk=staff.pk).exists()):
         raise PermissionDenied('This order is not assigned to you.')
 
@@ -64,6 +64,7 @@ def upload(request, order_id):
         checksum = digest.hexdigest()
         with transaction.atomic():
             order = Order.objects.get(pk=order_id)
+            order.require_active()
             prior = OrderFile.objects.filter(request_key=key).first()
             if prior:
                 if prior.digest != checksum:

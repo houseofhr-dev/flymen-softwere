@@ -25,7 +25,7 @@ def calendar_context(month=None, user=None, selected_scope=None):
          'notes': event.notes, 'context': '', 'created_by': event.created_by or 'Earlier record', 'updated_by': event.updated_by, 'updated_at': event.updated_at, 'source': 'event', 'id': event.pk}
         for event in Event.objects.filter(owner=user if selected_scope == 'personal' else None, archived=False, date__gte=start, date__lt=end)
     ]
-    orders = Order.objects.filter(due_on__gte=start, due_on__lt=end).exclude(
+    orders = Order.objects.filter(archived=False, due_on__gte=start, due_on__lt=end).exclude(
         status__in=['draft', 'cancelled', 'delivered']).select_related('customer')
     if selected_scope == 'personal':
         orders = orders.none()

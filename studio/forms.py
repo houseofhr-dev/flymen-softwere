@@ -85,6 +85,8 @@ class TransactionForm(forms.ModelForm):
                 raise forms.ValidationError('Transfers move between company accounts.')
         order = values.get('order')
         if order:
+            if order.archived:
+                self.add_error('order', 'Restore this order from the recycle bin before recording money against it.')
             if not order.posted:
                 self.add_error('order', 'Confirm this order before recording money against it.')
             if kind == 'receipt' and source and order.customer_id != source.pk:

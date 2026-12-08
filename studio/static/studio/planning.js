@@ -10,7 +10,7 @@ window.createFlymenPlanning = function(h) {
     const state=h.state(),month=h.month(),day=h.day(),first=new Date(month+'-01T12:00:00');
     const events=state.events.filter(e=>!e.archived&&e.scope===scope&&e.date.startsWith(month));
     const notes=(state.notices||[]).filter(n=>!n.archived&&n.scope===scope);
-    const orders=scope==='company'?state.orders.filter(o=>!['draft','cancelled','delivered'].includes(o.status)&&o.due_on.startsWith(month)):[];
+    const orders=scope==='company'?state.orders.filter(o=>!o.archived&&!['draft','cancelled','delivered'].includes(o.status)&&o.due_on.startsWith(month)):[];
     const agenda=[...events.map(e=>({...e,type:'event'})),...orders.map(o=>({id:o.id,title:o.title,date:o.due_on,kind:'Order delivery',type:'order'}))].sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title));
     const offset=(first.getDay()+6)%7,days=new Date(first.getFullYear(),first.getMonth()+1,0).getDate();
     const cells=Array.from({length:Math.ceil((offset+days)/7)*7},(_,i)=>{const n=i-offset+1;if(n<1||n>days)return '<div class="calendar-cell outside"></div>';const date=month+'-'+String(n).padStart(2,'0'),items=agenda.filter(e=>e.date===date);return `<button class="calendar-cell ${date===state.today?'today':''} ${date===day?'selected':''}" data-action="select-day" data-date="${date}" aria-label="${dateText(date)}${items.length?', '+items.length+' events':''}"><span class="day-number">${n}</span>${items.slice(0,2).map(e=>`<span class="day-event ${e.completed?'reversed':''}">${esc(e.title)}</span>`).join('')}${items.length>2?`<span class="day-event">+${items.length-2}</span>`:''}</button>`;}).join('');

@@ -43,6 +43,7 @@ def mutate(action, data, actor):
         raise ValidationError('Stages belong to an order. Open that order to manage its stages.')
     if action == 'order_file.delete':
         item = record(OrderFile, data.get('id'))
+        item.order.require_active()
         order, storage, path = item.order, item.file.storage, item.file.name
         message = f'File removed · {order.number} · {item.name}'
         item.delete()

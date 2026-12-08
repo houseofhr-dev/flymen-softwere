@@ -85,7 +85,7 @@ def mutate(action, data, actor=None):
         record(Activity, key).delete()
         return 'Activity deleted'
     if action == 'bin.empty':
-        eligible = [row for row in recycle.items(actor) if row['can_delete']]
+        eligible = [row for row in recycle.items(actor) if row['can_delete'] and row['kind'] != 'order']
         for row in eligible:
             item = record(recycle.MODELS[row['kind']], row['id'])
             from . import audit
@@ -94,6 +94,8 @@ def mutate(action, data, actor=None):
         return f'{len(eligible)} records deleted'
     if isinstance(action, str) and '.' in action:
         kind, operation = action.split('.', 1)
+        if kind == 'order' and operation in ('trash', 'restore', 'delete', 'archive'):
+            return recycle.order_action(operation, data, actor)
         if kind in recycle.MODELS and operation in ('trash', 'restore', 'delete', 'archive'):
             item = record(recycle.MODELS[kind], key)
             if isinstance(item, Staff) or isinstance(item, Account) and hasattr(item, 'staff_profile'):
@@ -112,6 +114,8 @@ def mutate(action, data, actor=None):
         return save_account(data, actor)
     if action == 'order.save':
         previous = record(Order, key) if key else None
+        if previous:
+            previous.require_active()
         if previous and 'assigned_staff' not in data:
             data = {**data, 'assigned_staff': list(previous.assigned_staff.values_list('pk', flat=True))}
         if previous:
@@ -284,7 +288,7 @@ def snapshot(month=None, user=None):
             'receipts': fixed(receipts), 'payments': fixed(payments), 'net': fixed(receipts - payments),
             'receivable': fixed(sum((max(balances[a.pk], ZERO) for a in accounts if a.kind == 'customer' or a.pk in {o.customer_id for o in orders if o.posted}), ZERO)),
             'payable': fixed(sum((max(-balances[a.pk], ZERO) for a in accounts if a.kind != 'company'), ZERO)),
-            'active_orders': sum(o.status not in ('draft', 'delivered', 'cancelled') for o in orders),
+            'active_orders': sum(not o.archived and o.status not in ('draft', 'delivered', 'cancelled') for o in orders),
             'cash_flow': [{**d, 'receipts': fixed(d['receipts']), 'payments': fixed(d['payments'])} for d in cash],
         },
     }

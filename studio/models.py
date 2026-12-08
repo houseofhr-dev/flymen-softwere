@@ -101,6 +101,13 @@ class Order(AuditedRecord):
     assigned_staff = models.ManyToManyField(Staff, blank=True, related_name='assigned_orders')
     created_at = models.DateTimeField(auto_now_add=True)
     pricing_mode = models.CharField(max_length=12, default='legacy', choices=[('legacy', 'Legacy pricing'), ('production', 'Production billing')])
+    archived = models.BooleanField(default=False)
+    deletion_reason = models.CharField(max_length=300, blank=True)
+
+    def require_active(self):
+        if self.archived:
+            from django.core.exceptions import ValidationError
+            raise ValidationError('Restore this order from the recycle bin before making changes.')
 
     @property
     def number(self):
