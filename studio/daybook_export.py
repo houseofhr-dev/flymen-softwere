@@ -22,10 +22,10 @@ def export(request):
         response['Content-Disposition'] = 'attachment; filename="flymen-daybook.csv"'
         response['Cache-Control'] = 'private, no-store'
         writer = csv.writer(response)
-        writer.writerow(['Date', 'Time IST', 'Number', 'Type', 'From', 'To', 'Amount INR', 'Description', 'Tags', 'Order', 'Reference', 'Status', 'Recorded by', 'From before', 'From after', 'To before', 'To after', 'Cash / credit', 'Used in costing'])
+        writer.writerow(['Date', 'Time IST', 'Number', 'Type', 'From', 'To', 'Amount INR', 'Description', 'Tags', 'Order', 'Status', 'Recorded by', 'From before', 'From after', 'To before', 'To after', 'Cash / credit', 'Used in costing'])
         for r in rows:
             balances = r.get('posting_balances', {})
-            writer.writerow([safe_csv(v) for v in [r['date'], r.get('time') or '', r['number'], r['kind'], r.get('from_name',''), r.get('to_name',''), r['amount'], r.get('notes') or r.get('category',''), ', '.join(r.get('tags',[])), r.get('order_number',''), r.get('reference',''), 'Reversed' if r['void'] else 'Non-cash' if r.get('non_cash') else 'Posted', r.get('actor',''), *[balances.get(side,{}).get(k,'') for side in ['from','to'] for k in ['before','after']], r.get('payment_mode','') if r['kind']=='payment' else '', ('Yes' if r.get('include_in_cost',True) else 'No') if r['kind']=='payment' else '']])
+            writer.writerow([safe_csv(v) for v in [r['date'], r.get('time') or '', r['number'], r['kind'], r.get('from_name',''), r.get('to_name',''), r['amount'], r.get('notes') or r.get('category',''), ', '.join(r.get('tags',[])), r.get('order_number',''), 'Reversed' if r['void'] else 'Non-cash' if r.get('non_cash') else 'Posted', r.get('actor',''), *[balances.get(side,{}).get(k,'') for side in ['from','to'] for k in ['before','after']], r.get('payment_mode','') if r['kind'] in ('payment','credit') else '', ('Yes' if r.get('include_in_cost',True) else 'No') if r['kind'] in ('payment','credit') else '']])
         return response
     return pdf('studio/daybook_pdf.html', {'rows': rows, 'receipts': receipts, 'payments': payments, 'net': receipts-payments,
         'filters': ' · '.join(f'{k.replace("_", " ")}: {v}' for k,v in request.GET.items() if v and k!='format')}, 'flymen-daybook.pdf')

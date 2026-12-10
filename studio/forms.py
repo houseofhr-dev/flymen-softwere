@@ -68,14 +68,36 @@ class OrderForm(forms.ModelForm):
 
 
 class TransactionForm(forms.ModelForm):
+    def __init__(self, data=None, *args, **kwargs):
+        if data is not None:
+            data = data.copy()
+            mode = data.get('payment_mode', 'credit' if data.get('kind') == 'credit' else 'cash')
+            if data.get('kind') == 'payment' and mode == 'credit':
+                data['kind'] = 'credit'
+            if data.get('kind') == 'credit':
+                data['from_account'] = ''
+                mode = 'credit'
+            data['payment_mode'] = mode
+        super().__init__(data, *args, **kwargs)
+
     class Meta:
         model = Transaction
-        fields = ['kind', 'date', 'from_account', 'to_account', 'amount', 'category', 'reference', 'notes', 'order']
+        fields = ['kind', 'date', 'from_account', 'to_account', 'amount', 'category', 'reference', 'notes', 'order', 'payment_mode']
 
     def clean(self):
         values = super().clean()
         source, target = values.get('from_account'), values.get('to_account')
         kind = values.get('kind')
+        if kind != 'credit' and not source:
+            self.add_error('from_account', 'Select a From account for a cash entry.')
+        if kind != 'credit' and values.get('payment_mode') != 'cash':
+            self.add_error('payment_mode', 'Only Credit entries use credit mode.')
+        if kind == 'credit':
+            self.instance.affect_from, self.instance.affect_to = False, True
+        if target and target.archived:
+            self.add_error('to_account', 'Restore this account from the recycle bin first.')
+        if kind == 'credit' and target and target.kind == 'company':
+            self.add_error('to_account', 'Select the supplier, staff member or contact owed money, not cash or bank.')
         if source and target:
             if source == target:
                 raise forms.ValidationError('Choose two different accounts.')
@@ -148,9 +170,15 @@ class ProfileForm(forms.ModelForm):
 
 
 class PreferenceForm(forms.ModelForm):
+    def __init__(self, data=None, *args, **kwargs):
+        if data is not None:
+            data = data.copy()
+            data.setdefault('accent', getattr(kwargs.get('instance'), 'accent', 'blue'))
+        super().__init__(data, *args, **kwargs)
+
     class Meta:
         model = OwnerPreference
-        fields = ['theme', 'interface_size']
+        fields = ['theme', 'interface_size', 'accent']
 
 
 class OwnerForm(forms.ModelForm):

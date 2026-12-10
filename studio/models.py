@@ -103,6 +103,8 @@ class Order(AuditedRecord):
     pricing_mode = models.CharField(max_length=12, default='legacy', choices=[('legacy', 'Legacy pricing'), ('production', 'Production billing')])
     archived = models.BooleanField(default=False)
     deletion_reason = models.CharField(max_length=300, blank=True)
+    costing_extras = models.JSONField(null=True, blank=True)
+    costing_commissions = models.JSONField(null=True, blank=True)
 
     def require_active(self):
         if self.archived:
@@ -125,10 +127,10 @@ class Order(AuditedRecord):
 
 
 class Transaction(AuditedRecord):
-    KINDS = [('receipt', 'Receipt'), ('payment', 'Payment'), ('transfer', 'Transfer')]
+    KINDS = [('receipt', 'Receipt'), ('payment', 'Payment'), ('transfer', 'Transfer'), ('credit', 'Credit / payable')]
     kind = models.CharField(max_length=12, choices=KINDS)
     date = models.DateField(default=timezone.localdate)
-    from_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name='outgoing')
+    from_account = models.ForeignKey(Account, null=True, blank=True, on_delete=models.PROTECT, related_name='outgoing')
     to_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name='incoming')
     amount = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     category = models.CharField(max_length=80, default='General')
@@ -154,11 +156,18 @@ class Transaction(AuditedRecord):
         constraints = [
             models.CheckConstraint(condition=Q(amount__gt=0), name='positive_transaction'),
             models.CheckConstraint(condition=~Q(from_account=F('to_account')), name='different_accounts'),
+            models.CheckConstraint(condition=Q(kind='credit', from_account__isnull=True, affect_from=False, affect_to=True, payment_mode='credit') | (~Q(kind='credit') & Q(from_account__isnull=False, payment_mode='cash')), name='credit_has_only_payable_account'),
         ]
 
     @property
     def number(self):
         return f'TX-{self.pk:05d}'
+
+    def account_effects(self):
+        if self.kind == 'credit':
+            return [(self.to_account_id, -self.amount)]
+        return [(self.from_account_id, -self.amount if self.affect_from else Decimal('0')),
+                (self.to_account_id, self.amount if self.affect_to else Decimal('0'))]
 
 
 class Event(AuditedRecord):
@@ -192,6 +201,7 @@ class OwnerPreference(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='display_preferences')
     theme = models.CharField(max_length=8, choices=[('light', 'Light'), ('dark', 'Dark')], default='light')
     interface_size = models.CharField(max_length=10, choices=[('small', 'Small'), ('standard', 'Standard'), ('large', 'Large')], default='small')
+    accent = models.CharField(max_length=12, choices=[('blue', 'Blue'), ('emerald', 'Emerald'), ('violet', 'Violet'), ('amber', 'Amber'), ('rose', 'Rose'), ('neutral', 'Neutral')], default='blue')
 
 
 class Notice(AuditedRecord):

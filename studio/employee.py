@@ -33,10 +33,10 @@ def snapshot(user, month=None):
     transactions = []
     for row in rows:
         incoming = row.to_account_id == staff.account_id
-        if incoming and row.affect_to and not row.void and row.date.strftime('%Y-%m') == selected:
+        if incoming and row.kind != 'credit' and row.affect_to and not row.void and row.date.strftime('%Y-%m') == selected:
             received += row.amount
         transactions.append({'id': row.pk, 'number': row.number, 'date': row.date, 'amount': fixed(row.amount),
-            'direction': 'received' if incoming else 'paid', 'category': row.category, 'reference': row.reference,
+            'direction': 'owed' if row.kind == 'credit' else 'received' if incoming else 'paid', 'category': row.category, 'reference': row.reference,
             'payment_mode': row.payment_mode, 'notes': row.notes, 'void': row.void, 'void_reason': row.void_reason,
             'order_number': row.order.number if row.order_id in order_ids else ''})
     from .planning import rows as planning_rows

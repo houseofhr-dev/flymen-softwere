@@ -223,21 +223,21 @@ def snapshot(month=None, user=None):
     days = calendar.monthrange(start.year, start.month)[1]
     cash = [{'day': i, 'receipts': ZERO, 'payments': ZERO} for i in range(1, days + 1)]
     for row in transactions:
-        if row.void:
-            for account_id in (row.from_account_id, row.to_account_id):
-                ledger[account_id].append({'date': row.date.isoformat(), 'sort': (1, row.pk), 'description': f'{row.number} · {row.category}', 'amount': ZERO, 'kind': 'Reversed', 'cash': True, 'actor': row.updated_by, 'void': True})
-            continue
-        if row.affect_from:
-            balances[row.from_account_id] -= row.amount
-        if row.affect_to:
-            balances[row.to_account_id] += row.amount
-        for account_id, factor in ((row.from_account_id, -1), (row.to_account_id, 1)):
+        for account_id, effect in row.account_effects():
+            if not row.void:
+                balances[account_id] += effect
+            is_credit = row.kind == 'credit'
+            other = row.to_account.name if account_id == row.from_account_id else (row.from_account.name if row.from_account_id else 'Credit payable')
             ledger[account_id].append({'date': row.date.isoformat(), 'sort': (1, row.pk),
-                'description': f'{row.number} · {row.category} · ' + (row.to_account.name if factor == -1 else row.from_account.name), 'amount': row.amount * factor if (row.affect_from if factor == -1 else row.affect_to) else ZERO, 'kind': 'Receipt' if factor == 1 else 'Payment', 'cash': True, 'actor': row.created_by, 'void': False})
+                'description': f'{row.number} · {row.category} · {other}', 'amount': ZERO if row.void else effect,
+                'kind': 'Reversed' if row.void else 'Credit' if is_credit else 'Receipt' if account_id == row.to_account_id else 'Payment',
+                'cash': not is_credit, 'actor': row.updated_by if row.void else row.created_by, 'void': row.void})
+        if row.void:
+            continue
         if row.order_id and (row.kind != 'receipt' or row.affect_from):
             bucket = paid if row.kind == 'receipt' else costs
             bucket[row.order_id] = bucket.get(row.order_id, ZERO) + row.amount
-        if row.date.year == start.year and row.date.month == start.month and row.kind != 'transfer':
+        if row.date.year == start.year and row.date.month == start.month and row.kind in ('receipt', 'payment'):
             cash[row.date.day - 1]['receipts' if row.kind == 'receipt' else 'payments'] += row.amount
     account_rows = []
     for a in accounts:
@@ -272,7 +272,7 @@ def snapshot(month=None, user=None):
         'revision': workspace.revision, 'settings': model_to_dict(workspace), 'today': today.isoformat(),
         'month': start.strftime('%Y-%m'), 'accounts': account_rows, 'orders': order_rows, 'staff': staff_rows,
         'journal_entries': journal,
-        'transactions': [{**model_to_dict(t), 'revisions': [{'snapshot': r.snapshot, 'actor': r.actor, 'changed_at': r.changed_at} for r in t.revisions.all()], 'number': t.number, 'from_name': t.from_account.name,
+        'transactions': [{**model_to_dict(t), 'revisions': [{'snapshot': r.snapshot, 'actor': r.actor, 'changed_at': r.changed_at} for r in t.revisions.all()], 'number': t.number, 'from_name': t.from_account.name if t.from_account_id else '',
                           'to_name': t.to_account.name, 'order_number': t.order.number if t.order else ''} for t in transactions],
         'events': planning_rows(Event, user), 'notices': planning_rows(Notice, user),
         'categories': list(AccountCategory.objects.values('id', 'name')), 'account_types': account_types(), 'opening_entries': opening,

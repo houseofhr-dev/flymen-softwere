@@ -85,7 +85,7 @@
     const choice=(key,values)=>`<div class="segmented" role="group" aria-label="${key==='theme'?'Theme':'Interface size'}">${values.map(v=>`<button type="button" data-action="appearance" data-key="${key}" data-value="${v}" aria-pressed="${pref[key]===v}">${label(v)}</button>`).join('')}</div>`;
     const activity=state.activity.slice(0,5),bin=state.recycle_bin.slice(0,3),eligible=state.recycle_bin.some(r=>r.can_delete&&r.kind!=='order');
     return heading('Settings','')+`<div class="settings-grid owner-settings"><div>
-      <section class="settings-section"><div class="section-title"><h2>Appearance</h2></div><div class="preference-row"><span>Theme</span>${choice('theme',['light','dark'])}</div><div class="preference-row"><span>Size</span>${choice('interface_size',['small','standard','large'])}</div></section>
+      <section class="settings-section"><div class="section-title"><h2>Appearance</h2></div><div class="preference-row"><span>Theme</span>${choice('theme',['light','dark'])}</div><div class="preference-row"><span>Colour</span><div class="theme-swatches" role="group" aria-label="Colour theme">${['blue','emerald','violet','amber','rose','neutral'].map(c=>`<button type="button" data-action="appearance" data-key="accent" data-value="${c}" data-swatch="${c}" aria-label="${label(c)} theme" aria-pressed="${pref.accent===c}" title="${label(c)}"><span></span>${label(c)}</button>`).join('')}</div></div><div class="preference-row"><span>Size</span>${choice('interface_size',['small','standard','large'])}</div></section>
       <section class="settings-section"><div class="section-title"><h2>Your profile</h2><a class="text-link" href="#profile">View profile</a></div><div class="owner-identity"><span class="staff-avatar">${esc(initial(p.first_name||p.username))}</span><div><strong>${esc([p.first_name,p.last_name].filter(Boolean).join(' ')||p.username)}</strong><small>${p.is_superuser?'Superuser':'Owner'} · ${esc(p.username)}</small></div></div><div class="profile-actions">${button('Edit profile','edit-profile')}<a class="button" href="/password/">Change password</a></div></section>
       <section class="settings-section"><div class="section-title"><h2>Data & access</h2></div><a class="button" href="/export/backup/">${icon('download')}Download backup</a><form action="/logout/" method="post" class="settings-signout"><input type="hidden" name="csrfmiddlewaretoken" value="${csrf()}"><button class="text-link" type="submit">Sign out</button></form></section>
     </div><div>
@@ -172,6 +172,7 @@
   function applyAppearance(values){
     document.documentElement.dataset.theme=values.theme;
     document.documentElement.dataset.size=values.interface_size;
+    document.documentElement.dataset.accent=values.accent||'blue';
   }
   let appearanceBusy=false;
   async function setAppearance(key,value){

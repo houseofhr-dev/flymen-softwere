@@ -111,7 +111,7 @@ def quantity_state(order, books=None, stages=None, changes=None):
 def pricing(order):
     books = list(order.cutting_books.all())
     quantities = quantity_state(order, books)
-    payments = list(order.transactions.filter(kind='payment', void=False, include_in_cost=True))
+    payments = list(order.transactions.filter(kind__in=['payment', 'credit'], void=False, include_in_cost=True))
     total_cost = sum((p.amount for p in payments), ZERO)
     common = sum((p.amount for p in payments if not p.cutting_book_id), ZERO)
     total_quantity = quantities['final']
@@ -130,13 +130,13 @@ def pricing(order):
         if not count and cost:
             errors.append(f'{book.name} has expenses but no final pieces.')
         additions = []
-        for entry in book.extras:
+        for entry in (order.costing_extras if order.costing_extras is not None else book.extras):
             rate = Decimal(entry['amount'])
             amount = rate * count if entry['mode'] == 'per_piece' else cost * rate / 100 if entry['mode'] == 'percent' else rate
             amount = amount.quantize(CENT, rounding=ROUND_HALF_UP)
             additions.append({**entry, 'total': money(amount)})
         commission_rows = []
-        for row in book.commissions:
+        for row in (order.costing_commissions if order.costing_commissions is not None else book.commissions):
             staff = Staff.objects.select_related('account').filter(pk=row['staff']).first()
             if not staff or staff.archived or staff.account.archived:
                 errors.append(f'{book.name}: select an active commission recipient.')
@@ -157,14 +157,17 @@ def pricing(order):
     if total <= 0 or total > Decimal('999999999999.99'):
         errors.append('The bill total must be positive and below ₹1 trillion.')
     return {'lines': lines, 'expense_total': money(total_cost), 'quantity': total_quantity,
-            'total': money(total), 'errors': errors, 'expense_ids': [p.pk for p in payments]}
+            'total': money(total), 'errors': errors, 'expense_ids': [p.pk for p in payments],
+            'extras_total': money(sum((Decimal(e['total']) for l in lines for e in l['extras']), ZERO)),
+            'commission_total': money(sum((Decimal(l['commission_total']) for l in lines), ZERO))}
 
 
 def payment_options():
     # Staff receive names/IDs needed to record payments, never balances or contact data.
     rows = list(Account.objects.filter(archived=False).values('id', 'name', 'kind'))
     return {'sources': [{'id': a['id'], 'name': a['name']} for a in rows],
-            'recipients': [{'id': a['id'], 'name': a['name']} for a in rows]}
+            'recipients': [{'id': a['id'], 'name': a['name']} for a in rows],
+            'credit_recipients': [{'id': a['id'], 'name': a['name']} for a in rows if a['kind'] != 'company']}
 
 
 def details(order, staff=False):
@@ -173,7 +176,7 @@ def details(order, staff=False):
     books, stages = list(order.cutting_books.prefetch_related('colors')), list(order.stages.all())
     changes = list(QuantityChange.objects.filter(book__order=order).order_by('id'))
     quantities = quantity_state(order, books, stages, changes)
-    payments = list(order.transactions.filter(kind='payment').select_related('from_account', 'to_account', 'stage'))
+    payments = list(order.transactions.filter(kind__in=['payment', 'credit']).select_related('from_account', 'to_account', 'stage'))
     bill = active_bill(order)
     receipts = list(order.transactions.filter(kind='receipt', void=False))
     received = sum((t.amount for t in receipts), ZERO)
@@ -199,12 +202,14 @@ def details(order, staff=False):
         'expenses': [{'id': p.pk, 'number': p.number, 'stage': p.stage_id, 'product': p.cutting_book_id,
                       'stage_name': p.stage.name if p.stage_id else 'Order',
                       'payment_mode': p.payment_mode, 'include_in_cost': p.include_in_cost, 'kind': p.expense_type or 'other', 'amount': money(p.amount), 'date': p.date,
-                      'from_name': p.from_account.name, 'to_name': p.to_account.name, 'notes': p.notes,
+                      'from_name': p.from_account.name if p.from_account_id else '', 'to_name': p.to_account.name, 'notes': p.notes,
                       'actor': p.created_by, 'void': p.void, 'void_reason': p.void_reason} for p in payments],
         'expense_total': money(sum((p.amount for p in payments if not p.void), ZERO)),
         'credit_total': money(sum((p.amount for p in payments if not p.void and p.payment_mode == 'credit'), ZERO)),
         'cash_total': money(sum((p.amount for p in payments if not p.void and p.payment_mode == 'cash'), ZERO)),
         'pricing': None if staff else pricing(order),
+        'costing_extras': None if staff else order.costing_extras,
+        'costing_commissions': None if staff else order.costing_commissions,
         'bill': ({'id': bill.pk, 'number': bill.number, 'date': bill.date, 'due_on': bill.due_on,
                   'closed': bill.closed, 'quantity': bill.quantity, 'actor': bill.created_by, 'paid_on': paid_on,
                   **({'write_off': money(bill.write_off), 'total': money(bill.total), 'received': money(received), 'pending': money(max(remaining, ZERO)),
@@ -360,7 +365,7 @@ def mutate(action, data, actor):
         if product and product.order_id != order.pk:
             raise ValidationError('Choose a product from this order.')
         note = text(data.get('notes'), 'Expense description', 1000, True)
-        form = validate(TransactionForm({'kind': 'payment', 'date': data.get('date'), 'from_account': data.get('from_account'),
+        form = validate(TransactionForm({'kind': 'payment', 'payment_mode': data.get('payment_mode', 'cash'), 'date': data.get('date'), 'from_account': data.get('from_account'),
             'to_account': data.get('to_account'), 'amount': data.get('amount'), 'category': ('Travel' if data['kind'] == 'travel' else 'Production') + ' · ' + stage.name[:60],
             'notes': note, 'reference': data.get('reference', ''), 'order': order.pk}))
         item = form.save(commit=False)
@@ -369,13 +374,12 @@ def mutate(action, data, actor):
         item.stage, item.cutting_book, item.expense_type = stage, product, data['kind']
         from .daybook import posting, clock
         item.time = clock(data.get('time'))
-        item.payment_mode = data.get('payment_mode', 'cash')
-        if item.payment_mode not in ('cash', 'credit'):
-            raise ValidationError('Choose Cash or Credit.')
+        if item.kind == 'credit':
+            item.affect_from, item.affect_to = False, True
         posting(item)
         stamp(item, actor)
         RecordChange.objects.create(kind='transaction', record_id=item.pk, actor=actor.username, action='save', description=f'Stage expense · {order.number}')
-        message = f'Expense paid · {order.number} · {stage.name} · ₹{money(item.amount)}'
+        message = f'{"Credit recorded" if item.kind == "credit" else "Expense paid"} · {order.number} · {stage.name} · ₹{money(item.amount)}'
     elif action == 'stage_expense.void':
         item = record(Transaction, data.get('id'))
         if not item.stage_id:
@@ -393,7 +397,7 @@ def mutate(action, data, actor):
         order = checked_order(record(Order, data.get('order')), actor, owner_only=True)
         editable_pricing(order)
         ids = data.get('selected')
-        rows = order.transactions.filter(kind='payment', void=False)
+        rows = order.transactions.filter(kind__in=['payment', 'credit'], void=False)
         allowed = set(rows.values_list('pk', flat=True))
         if not isinstance(ids, list) or any(type(i) is not int for i in ids) or not set(ids) <= allowed:
             raise ValidationError('Select expenses from this order only.')
@@ -406,8 +410,8 @@ def mutate(action, data, actor):
                     action='costing', description='Included in costing' if included else 'Excluded from costing')
         message = f'Costing expenses saved · {order.number} · {len(set(ids))} selected'
     elif action == 'costing.save':
-        book = record(CuttingBook, data.get('id'))
-        order = checked_order(book.order, actor, owner_only=True)
+        book = record(CuttingBook, data.get('id')) if not data.get('order') else None
+        order = checked_order(record(Order, data['order']) if book is None else book.order, actor, owner_only=True)
         editable_pricing(order)
         extras, commissions = data.get('extras', []), data.get('commissions', [])
         if not isinstance(extras, list) or not isinstance(commissions, list) or len(extras) > 30 or len(commissions) > 30:
@@ -416,6 +420,8 @@ def mutate(action, data, actor):
         for item in extras:
             if not isinstance(item, dict) or item.get('mode') not in ('fixed', 'per_piece', 'percent'):
                 raise ValidationError('Choose Fixed, Per piece or % of cost for each addition.')
+            if book is None and item['mode'] != 'per_piece':
+                raise ValidationError('Order-wide profit and additions use a rate per piece.')
             clean.append({'label': text(item.get('label'), 'Addition name', 100, True),
                           'mode': item['mode'], 'amount': money(decimal(item.get('amount')))})
         recipients, clean_commissions = set(), []
@@ -427,9 +433,15 @@ def mutate(action, data, actor):
                 raise ValidationError('Choose a different active staff member for each commission.')
             recipients.add(staff.pk)
             clean_commissions.append({'staff': staff.pk, 'rate': money(decimal(item.get('rate'), maximum='9999999999.99'))})
-        book.extras, book.commissions = clean, clean_commissions
-        stamp(book, actor)
-        message = f'Costing saved · {book.name}'
+        if book is None:
+            order.costing_extras, order.costing_commissions = clean, clean_commissions
+            stamp(order, actor)
+        else:
+            if order.costing_extras is not None or order.costing_commissions is not None:
+                raise ValidationError('Manage profit and commission for the whole order.')
+            book.extras, book.commissions = clean, clean_commissions
+            stamp(book, actor)
+        message = f'Costing saved · {order.number}'
     elif action == 'bill.apply':
         order = checked_order(record(Order, data.get('order')), actor, owner_only=True)
         if order.pricing_mode == 'legacy' and order.total:

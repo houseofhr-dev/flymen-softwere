@@ -20,17 +20,17 @@ def balances():
     for c in BillCommission.objects.filter(bill__void=False).select_related('staff'):
         values[c.staff.account_id] -= c.amount
     for t in Transaction.objects.filter(void=False):
-        if t.affect_from:
-            values[t.from_account_id] -= t.amount
-        if t.affect_to:
-            values[t.to_account_id] += t.amount
+        for account_id, amount in t.account_effects():
+            values[account_id] += amount
     return values
 
 
 def posting(item):
     current = balances()
     item.posting_balances = {}
-    for side, account_id, factor, affected in [('from', item.from_account_id, -1, item.affect_from), ('to', item.to_account_id, 1, item.affect_to)]:
+    for side, account_id, factor, affected in [('from', item.from_account_id, -1, item.affect_from), ('to', item.to_account_id, -1 if item.kind == 'credit' else 1, item.affect_to)]:
+        if account_id is None:
+            continue
         before = current[account_id]
         item.posting_balances[side] = {'before': str(before), 'after': str(before + item.amount * factor if affected else before)}
 
@@ -148,13 +148,16 @@ def mutate(action, data, actor):
         item.time = clock(data.get('time'))
         item.tags, item.affect_from, item.affect_to = tag_effects(data.get('tags', []))
         # Existing postings retain their balance rules unless the tag selection changes.
-        if original and set(original['tags']) == set(item.tags):
+        if original and original['kind'] != 'credit' and item.kind != 'credit' and set(original['tags']) == set(item.tags):
             item.affect_from, item.affect_to = original['affect_from'], original['affect_to']
-        item.payment_mode = data.get('payment_mode', original['payment_mode'] if original else 'cash')
-        if item.payment_mode not in ('cash', 'credit') or item.payment_mode == 'credit' and item.kind != 'payment':
-            raise ValidationError('Choose Cash or Credit for payments; receipts and transfers use Cash.')
-        if item.stage_id and (item.kind != 'payment' or not item.affect_from or not item.affect_to):
-            raise ValidationError('Stage expenses must remain payments with both balances affected.')
+        if item.kind == 'credit':
+            if not item.affect_from or not item.affect_to:
+                raise ValidationError('Credit always records the payable. Use tags with normal balance rules.')
+            item.affect_from, item.affect_to = False, True
+        if original and 'reference' not in data:
+            item.reference = original['reference']
+        if item.stage_id and (item.kind not in ('payment', 'credit') or item.kind == 'payment' and not item.affect_from or not item.affect_to):
+            raise ValidationError('Stage expenses must remain cash payments or credit payables.')
         if item.order_id and item.kind == 'receipt':
             bill = active_bill(item.order)
             if not item.affect_from or not item.affect_to:
@@ -195,8 +198,8 @@ def rows(state):
     hidden = set(DaybookHidden.objects.values_list('key', flat=True))
     result = []
     for t in state['transactions']:
-        result.append({**t, 'key': f'transaction:{t["id"]}', 'actor': t['created_by'], 'non_cash': False,
-                       'url': f'#transactions/{t["id"]}', 'account_ids': [t['from_account'], t['to_account']]})
+        result.append({**t, 'key': f'transaction:{t["id"]}', 'actor': t['created_by'], 'non_cash': t['kind'] == 'credit',
+                       'url': f'#transactions/{t["id"]}', 'account_ids': [i for i in (t['from_account'], t['to_account']) if i]})
     for o in state['opening_entries']:
         result.append({**o, 'key': 'opening:' + str(o['id']), 'number': 'OB-' + str(o['id']), 'kind': 'opening',
             'category': o['description'], 'from_name': o['account_name'], 'to_name': 'Opening balance',

@@ -80,16 +80,16 @@ class OrderCustomizationTests(TestCase):
         self.ok('production_stage.save',{'id':self.stage.pk,'state':'pending'})
         self.order.refresh_from_db();self.assertEqual(self.order.status,'confirmed')
 
-    def test_credit_label_and_cost_selection_do_not_change_payment_postings(self):
+    def test_credit_payable_and_cost_selection_preserve_separate_postings(self):
         self.cutting();self.expense('100');state=self.expense('200','credit')
         credit=Transaction.objects.get(payment_mode='credit');cash=Transaction.objects.get(payment_mode='cash')
         p=state['orders'][0]['production']
         self.assertEqual((p['credit_total'],p['cash_total'],p['expense_total']),('200.00','100.00','300.00'))
-        bank=next(a for a in state['accounts'] if a['id']==self.bank.pk);self.assertEqual(bank['balance'],'700.00')
+        bank=next(a for a in state['accounts'] if a['id']==self.bank.pk);self.assertEqual(bank['balance'],'900.00')
         state=self.ok('costing.expenses',{'order':self.order.pk,'selected':[credit.pk]})
         p=state['orders'][0]['production'];self.assertEqual(p['pricing']['expense_total'],'200.00')
         self.assertEqual(p['pricing']['lines'][0]['unit_cost'],'20.0000')
-        self.assertEqual(next(a for a in state['accounts'] if a['id']==self.bank.pk)['balance'],'700.00')
+        self.assertEqual(next(a for a in state['accounts'] if a['id']==self.bank.pk)['balance'],'900.00')
         self.ok('bill.apply',{'order':self.order.pk,'date':self.today})
         bill=OrderBill.objects.get();self.assertEqual(bill.total,Decimal('200'))
         self.assertEqual(bill.snapshot['expense_ids'],[credit.pk])

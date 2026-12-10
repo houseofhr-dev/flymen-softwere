@@ -80,7 +80,7 @@ def mutate(action, data, actor):
                 raise ValidationError('Keep at least one stage in the order.')
             if item.code == 'cutting' and order.cutting_books.exists() or item.code in ('costing', 'billing') and order.bills.exists():
                 raise ValidationError('This built-in stage has production history and cannot be removed.')
-            if item.code == 'costing' and any(b.extras or b.commissions for b in order.cutting_books.all()):
+            if item.code == 'costing' and (order.costing_extras or order.costing_commissions or any(b.extras or b.commissions for b in order.cutting_books.all())):
                 raise ValidationError('This costing stage has saved prices and cannot be removed.')
             message = f'Stage removed · {order.number} · {item.name}'
             item.delete()

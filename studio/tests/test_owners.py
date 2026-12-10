@@ -113,7 +113,7 @@ class OwnerManagementTests(TestCase):
         self.owner()
         partner = get_user_model().objects.get(username='partner')
         self.client.force_login(partner)
-        self.assertEqual(self.client.get('/api/state/').json()['preferences'], {'theme': 'light', 'interface_size': 'small'})
+        self.assertEqual(self.client.get('/api/state/').json()['preferences'], {'theme': 'light', 'interface_size': 'small', 'accent': 'blue'})
         self.assertContains(self.client.get('/'), 'data-theme="light" data-size="small"')
         self.assertEqual(OwnerPreference.objects.count(), 1)
 

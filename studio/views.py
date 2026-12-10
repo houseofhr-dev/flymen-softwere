@@ -168,7 +168,7 @@ def execute_action(request, staff_mode=False):
             result = build_state(month)
         response = JsonResponse({'message': message, 'state': result})
         if action_name == 'preferences.save':
-            for key, value in (('flymen_theme', result['preferences']['theme']), ('flymen_size', result['preferences']['interface_size'])):
+            for key, value in (('flymen_theme', result['preferences']['theme']), ('flymen_size', result['preferences']['interface_size']), ('flymen_accent', result['preferences']['accent'])):
                 response.set_cookie(key, value, max_age=31536000, httponly=True, samesite='Lax', secure=not settings.DEBUG)
         return response
     except PermissionDenied as exc:
@@ -196,7 +196,7 @@ def export_transactions(request):
     writer = csv.writer(response)
     writer.writerow(['Number', 'Date', 'Type', 'From', 'To', 'Amount (INR)', 'Category', 'Order', 'Reference', 'Status', 'Notes'])
     for row in Transaction.objects.select_related('from_account', 'to_account', 'order'):
-        writer.writerow([safe_csv(v) for v in [row.number, row.date, row.kind, row.from_account.name,
+        writer.writerow([safe_csv(v) for v in [row.number, row.date, row.kind, row.from_account.name if row.from_account_id else '',
             row.to_account.name, row.amount, row.category, row.order.number if row.order else '', row.reference,
             'Reversed' if row.void else 'Posted', row.notes]])
     from .accounts import opening_rows
