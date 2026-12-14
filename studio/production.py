@@ -9,7 +9,8 @@ from .models import (Order, OrderStage, CuttingBook, QuantityChange, Transaction
 
 ZERO = Decimal('0.00')
 CENT = Decimal('.01')
-SPECIAL = {'cutting', 'costing', 'billing'}
+OWNER_STAGES = {'costing', 'billing'}
+SPECIAL = {'cutting', *OWNER_STAGES}
 ACTIONS = ('cutting.', 'quantity.', 'stage_expense.', 'costing.', 'bill.', 'production_stage.', 'fabric_color.')
 
 
@@ -61,6 +62,16 @@ def checked_order(order, actor, owner_only=False, writable=True):
 
 def active_bill(order):
     return next((b for b in order.bills.all() if not b.void), None)
+
+
+def checked_stage(stage, actor):
+    return checked_order(stage.order, actor, owner_only=stage.code in OWNER_STAGES)
+
+
+def order_status_label(order, staff):
+    if staff and order.status in OWNER_STAGES:
+        return 'In production'
+    return order.get_status_display()
 
 
 def editable_pricing(order):
@@ -116,8 +127,15 @@ def pricing(order):
     common = sum((p.amount for p in payments if not p.cutting_book_id), ZERO)
     total_quantity = quantities['final']
     lines, errors, remainder = [], [], common
+    extras_total = commission_total = ZERO
     if not books or total_quantity <= 0:
         errors.append('Add cutting quantities before calculating a bill.')
+    commission_rates = {
+        b.pk: order.costing_commissions if order.costing_commissions is not None else b.commissions
+        for b in books
+    }
+    recipient_ids = {row['staff'] for rates in commission_rates.values() for row in rates}
+    recipients = Staff.objects.select_related('account').in_bulk(recipient_ids)
     positive = [b.pk for b in books if quantities['books'][b.pk]['final'] > 0]
     for book in books:
         count = quantities['books'][book.pk]['final']
@@ -127,8 +145,6 @@ def pricing(order):
             share = remainder if book.pk == positive[-1] else (common * count / total_quantity).quantize(CENT, rounding=ROUND_DOWN)
             remainder -= share
         cost = direct + share
-        if not count and cost:
-            errors.append(f'{book.name} has expenses but no final pieces.')
         additions = []
         for entry in (order.costing_extras if order.costing_extras is not None else book.extras):
             rate = Decimal(entry['amount'])
@@ -136,8 +152,8 @@ def pricing(order):
             amount = amount.quantize(CENT, rounding=ROUND_HALF_UP)
             additions.append({**entry, 'total': money(amount)})
         commission_rows = []
-        for row in (order.costing_commissions if order.costing_commissions is not None else book.commissions):
-            staff = Staff.objects.select_related('account').filter(pk=row['staff']).first()
+        for row in commission_rates[book.pk]:
+            staff = recipients.get(row['staff'])
             if not staff or staff.archived or staff.account.archived:
                 errors.append(f'{book.name}: select an active commission recipient.')
                 continue
@@ -145,21 +161,28 @@ def pricing(order):
                                     'rate': row['rate'], 'amount': money(Decimal(row['rate']) * count)})
         extras = sum((Decimal(e['total']) for e in additions), ZERO)
         commission = sum((Decimal(c['amount']) for c in commission_rows), ZERO)
-        amount = cost + extras + commission
-        if not count and amount:
-            errors.append(f'{book.name}: additions require a positive final quantity.')
+        extras_total += extras
+        commission_total += commission
         lines.append({'id': book.pk, 'name': book.name, **quantities['books'][book.pk],
                       'direct_cost': money(direct), 'shared_cost': money(share), 'cost': money(cost),
                       'unit_cost': format(cost / count if count else ZERO, '.4f'), 'extras': additions,
-                      'commissions': commission_rows, 'commission_total': money(commission),
-                      'rate': format(amount / count if count else ZERO, '.4f'), 'amount': money(amount)})
-    total = sum((Decimal(line['amount']) for line in lines), ZERO)
-    if total <= 0 or total > Decimal('999999999999.99'):
+                      'commissions': commission_rows, 'commission_total': money(commission)})
+    # Product allocations explain costs, but every finished piece sells at one order rate.
+    total = total_cost + extras_total + commission_total if total_quantity else ZERO
+    rate = format(total / total_quantity if total_quantity else ZERO, '.4f')
+    # Round cumulative shares, never the displayed rate. Even a repeating decimal
+    # reconciles exactly to the selected expenses, profit and commissions.
+    pieces, allocated = 0, ZERO
+    for line in lines:
+        pieces += line['final']
+        subtotal = (total * pieces / total_quantity).quantize(CENT, rounding=ROUND_HALF_UP) if total_quantity else ZERO
+        line.update(rate=rate, amount=money(subtotal - allocated))
+        allocated = subtotal
+    if total_quantity and (total <= 0 or total > Decimal('999999999999.99')):
         errors.append('The bill total must be positive and below ₹1 trillion.')
-    return {'lines': lines, 'expense_total': money(total_cost), 'quantity': total_quantity,
+    return {'lines': lines, 'expense_total': money(total_cost), 'quantity': total_quantity, 'rate': rate,
             'total': money(total), 'errors': errors, 'expense_ids': [p.pk for p in payments],
-            'extras_total': money(sum((Decimal(e['total']) for l in lines for e in l['extras']), ZERO)),
-            'commission_total': money(sum((Decimal(l['commission_total']) for l in lines), ZERO))}
+            'extras_total': money(extras_total), 'commission_total': money(commission_total)}
 
 
 def payment_options():
@@ -177,15 +200,24 @@ def details(order, staff=False):
     changes = list(QuantityChange.objects.filter(book__order=order).order_by('id'))
     quantities = quantity_state(order, books, stages, changes)
     payments = list(order.transactions.filter(kind__in=['payment', 'credit']).select_related('from_account', 'to_account', 'stage'))
+    expense_rows = payments
     bill = active_bill(order)
-    receipts = list(order.transactions.filter(kind='receipt', void=False))
-    received = sum((t.amount for t in receipts), ZERO)
-    remaining = bill.total - bill.write_off - received if bill else ZERO
-    paid_on = max((t.date for t in receipts), default=None) if bill and remaining <= 0 else None
+    if staff:
+        # Keep actual production counts even if an owner adjusted quantities
+        # at a private stage. Hide that stage and its history from the response.
+        stages = [s for s in stages if s.code not in OWNER_STAGES]
+        visible = {s.pk for s in stages}
+        changes = [c for c in changes if c.stage_id in visible]
+        expense_rows = [p for p in payments if p.stage_id in visible]
+        quantities['stages'] = {k: v for k, v in quantities['stages'].items() if k in visible}
+        for product in quantities['books'].values():
+            product.pop('timeline')
+    done = sum(s.state == 'done' for s in stages)
     days = (order.due_on - timezone.localdate()).days
-    return {'production': {
-        'days_left': days, 'done_count': sum(s.state == 'done' for s in stages), 'stage_count': len(stages),
-        'progress': sum(s.state == 'done' for s in stages) * 100 // len(stages) if stages else 0,
+    production = {
+        'days_left': days, 'done_count': done, 'stage_count': len(stages),
+        'progress': done * 100 // len(stages) if stages else 0,
+        'quantities_locked': bool(bill),
         'expected': quantities['expected'], 'final': quantities['final'],
         'stage_quantities': quantities['stages'],
         'colors': list(palette.values()),
@@ -201,24 +233,36 @@ def details(order, staff=False):
                      'void': c.void, 'void_reason': c.void_reason, 'actor': c.created_by, 'date': c.created_at} for c in changes],
         'expenses': [{'id': p.pk, 'number': p.number, 'stage': p.stage_id, 'product': p.cutting_book_id,
                       'stage_name': p.stage.name if p.stage_id else 'Order',
-                      'payment_mode': p.payment_mode, 'include_in_cost': p.include_in_cost, 'kind': p.expense_type or 'other', 'amount': money(p.amount), 'date': p.date,
+                      'payment_mode': p.payment_mode, **({} if staff else {'include_in_cost': p.include_in_cost}),
+                      'kind': p.expense_type or 'other', 'amount': money(p.amount), 'date': p.date,
                       'from_name': p.from_account.name if p.from_account_id else '', 'to_name': p.to_account.name, 'notes': p.notes,
-                      'actor': p.created_by, 'void': p.void, 'void_reason': p.void_reason} for p in payments],
+                      'actor': p.created_by, 'void': p.void, 'void_reason': p.void_reason}
+                     for p in expense_rows],
         'expense_total': money(sum((p.amount for p in payments if not p.void), ZERO)),
         'credit_total': money(sum((p.amount for p in payments if not p.void and p.payment_mode == 'credit'), ZERO)),
         'cash_total': money(sum((p.amount for p in payments if not p.void and p.payment_mode == 'cash'), ZERO)),
-        'pricing': None if staff else pricing(order),
-        'costing_extras': None if staff else order.costing_extras,
-        'costing_commissions': None if staff else order.costing_commissions,
+        'pricing': None,
+    }
+    if staff:
+        return {'production': production}
+    receipts = list(order.transactions.filter(kind='receipt', void=False))
+    received = sum((t.amount for t in receipts), ZERO)
+    remaining = bill.total - bill.write_off - received if bill else ZERO
+    paid_on = max((t.date for t in receipts), default=None) if bill and remaining <= 0 else None
+    production.update({
+        'pricing': pricing(order),
+        'costing_extras': order.costing_extras,
+        'costing_commissions': order.costing_commissions,
         'bill': ({'id': bill.pk, 'number': bill.number, 'date': bill.date, 'due_on': bill.due_on,
                   'closed': bill.closed, 'quantity': bill.quantity, 'actor': bill.created_by, 'paid_on': paid_on,
-                  **({'write_off': money(bill.write_off), 'total': money(bill.total), 'received': money(received), 'pending': money(max(remaining, ZERO)),
-                      'age_days': max(0, (timezone.localdate() - bill.date).days) if remaining > 0 else 0,
-                      'overdue_days': max(0, (timezone.localdate() - bill.due_on).days) if bill.due_on and remaining > 0 else 0,
-                      'lines': bill.snapshot.get('lines', [])} if not staff else {})} if bill else None),
-        'bill_history': [] if staff else [{'id': b.pk, 'number': b.number, 'date': b.date, 'void_reason': b.void_reason,
+                  'write_off': money(bill.write_off), 'total': money(bill.total), 'received': money(received), 'pending': money(max(remaining, ZERO)),
+                  'age_days': max(0, (timezone.localdate() - bill.date).days) if remaining > 0 else 0,
+                  'overdue_days': max(0, (timezone.localdate() - bill.due_on).days) if bill.due_on and remaining > 0 else 0,
+                  'rate': bill.snapshot.get('rate'), 'lines': bill.snapshot.get('lines', [])} if bill else None),
+        'bill_history': [{'id': b.pk, 'number': b.number, 'date': b.date, 'void_reason': b.void_reason,
                                           'actor': b.updated_by} for b in order.bills.all() if b.void],
-    }}
+    })
+    return {'production': production}
 
 
 def reorder(order, item, position):
@@ -237,6 +281,8 @@ def set_stage(order, item, state, actor):
     if state == 'done' and item.code == 'billing' and order.pricing_mode == 'production' and not active_bill(order):
         raise ValidationError('Apply the customer bill before completing Billing.')
     if state == 'active':
+        if employee_for(actor) and order.stages.filter(code__in=OWNER_STAGES, state='active').exists():
+            raise PermissionDenied('An owner must release the current stage before work can move.')
         OrderStage.objects.filter(order=order, state='active').exclude(pk=item.pk).update(
             state='pending', updated_by=actor.username, updated_at=timezone.now())
         order.status = item.code if item.code in SPECIAL else 'confirmed'
@@ -259,7 +305,7 @@ def mutate(action, data, actor):
         return color_mutate(action, data, actor)
     if action.startswith('production_stage.'):
         item = record(OrderStage, data.get('id'))
-        order = checked_order(item.order, actor)
+        order = checked_stage(item, actor)
         if action == 'production_stage.move':
             checked_order(order, actor, owner_only=True)
             reorder(order, item, data.get('position'))
@@ -268,6 +314,7 @@ def mutate(action, data, actor):
             target = record(OrderStage, data.get('target'))
             if target.order_id != order.pk or target.pk == item.pk:
                 raise ValidationError('Select another stage from this order.')
+            checked_stage(target, actor)
             if data.get('complete') in (True, 'true', 'on', '1'):
                 set_stage(order, item, 'done', actor)
             set_stage(order, target, 'active', actor)
@@ -336,7 +383,7 @@ def mutate(action, data, actor):
     elif action.startswith('quantity.'):
         item = record(QuantityChange, data['id']) if data.get('id') else QuantityChange(
             stage=record(OrderStage, data.get('stage')), book=record(CuttingBook, data.get('book')))
-        order = checked_order(item.stage.order, actor)
+        order = checked_stage(item.stage, actor)
         editable_pricing(order)
         if item.book.order_id != order.pk:
             raise ValidationError('Choose a product from this order.')
@@ -358,7 +405,7 @@ def mutate(action, data, actor):
         quantity_state(order)
     elif action == 'stage_expense.save':
         stage = record(OrderStage, data.get('stage'))
-        order = checked_order(stage.order, actor)
+        order = checked_stage(stage, actor)
         if data.get('kind') not in ('travel', 'other'):
             raise ValidationError('Choose Travel or Other expense.')
         product = record(CuttingBook, data['product']) if data.get('product') else None

@@ -8,6 +8,7 @@ from .access import employee_for
 from .forms import EventForm, StaffProfileForm
 from .models import Workspace, Transaction, Event, Notice
 from .preferences import for_user
+from .production import OWNER_STAGES, payment_options
 from .services import period, fixed, validate, mutate as owner_mutate
 
 
@@ -28,21 +29,23 @@ def snapshot(user, month=None):
     workspace, _ = Workspace.objects.get_or_create(pk=1)
     orders = list(visible_orders(staff).order_by('due_on', 'pk'))
     order_ids = {o.pk for o in orders}
-    rows = Transaction.objects.filter(Q(from_account=staff.account) | Q(to_account=staff.account)).select_related('order').order_by('-date', '-pk')
+    rows = Transaction.objects.filter(Q(from_account=staff.account) | Q(to_account=staff.account)).select_related('order', 'stage').order_by('-date', '-pk')
     received = Decimal('0.00')
     transactions = []
     for row in rows:
         incoming = row.to_account_id == staff.account_id
+        private_stage = row.stage_id and row.stage.code in OWNER_STAGES
         if incoming and row.kind != 'credit' and row.affect_to and not row.void and row.date.strftime('%Y-%m') == selected:
             received += row.amount
         transactions.append({'id': row.pk, 'number': row.number, 'date': row.date, 'amount': fixed(row.amount),
-            'direction': 'owed' if row.kind == 'credit' else 'received' if incoming else 'paid', 'category': row.category, 'reference': row.reference,
-            'payment_mode': row.payment_mode, 'notes': row.notes, 'void': row.void, 'void_reason': row.void_reason,
+            'direction': 'owed' if row.kind == 'credit' else 'received' if incoming else 'paid',
+            'category': 'Order expense' if private_stage else row.category, 'reference': '' if private_stage else row.reference,
+            'payment_mode': row.payment_mode, 'notes': '' if private_stage else row.notes, 'void': row.void,
+            'void_reason': '' if private_stage else row.void_reason,
             'order_number': row.order.number if row.order_id in order_ids else ''})
     from .planning import rows as planning_rows
     events = planning_rows(Event, user)
     from .orders import details
-    from .production import payment_options
     from .models import BillCommission
     commissions = list(BillCommission.objects.filter(staff=staff).select_related('bill__order'))
     return {
@@ -52,11 +55,12 @@ def snapshot(user, month=None):
             'phone': staff.account.phone, 'email': staff.account.email, 'username': user.username,
             'joined_on': staff.joined_on, 'salary': fixed(staff.salary)},
         'orders': [{**details(o, staff=True), 'id': o.pk, 'number': o.number, 'title': o.title, 'customer_name': o.customer.name,
-                    'assigned_names': [s.account.name for s in o.assigned_staff.all()], 'quantity': o.quantity, 'status': o.status, 'placed_on': o.placed_on,
+                    'assigned_names': [s.account.name for s in o.assigned_staff.all()], 'quantity': o.quantity,
+                    'status': 'confirmed' if o.status in OWNER_STAGES else o.status, 'placed_on': o.placed_on,
                     'due_on': o.due_on, 'notes': o.notes} for o in orders],
         'transactions': transactions, 'events': events, 'notices': planning_rows(Notice, user),
         'expense_accounts': payment_options(),
-        'commissions': [{'id': c.pk, 'bill': c.bill.number, 'order': c.bill.order.number, 'product': c.product_name,
+        'commissions': [{'id': c.pk, 'order': c.bill.order.number, 'product': c.product_name,
                          'date': c.bill.date, 'quantity': c.quantity, 'rate': fixed(c.rate), 'amount': fixed(c.amount),
                          'void': c.bill.void, 'actor': c.bill.created_by} for c in commissions],
         'summary': {'received': fixed(received), 'active_orders': sum(o.status != 'delivered' for o in orders),

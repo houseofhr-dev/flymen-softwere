@@ -174,8 +174,96 @@ class ProductionTests(TestCase):
         self.expense('100')
         lines = self.state()['orders'][0]['production']['pricing']['lines']
         self.assertEqual([p['shared_cost'] for p in lines], ['33.33', '33.33', '33.34'])
+        self.assertEqual({p['rate'] for p in lines}, {'33.3333'})
+        self.assertEqual(sum(Decimal(p['amount']) for p in lines), Decimal('100'))
         self.apply()
         self.assertEqual(OrderBill.objects.get().total, Decimal('100.00'))
+
+    def test_one_selling_price_across_products_and_separate_cash_and_credit_totals(self):
+        first, second = self.book(45, 'A'), self.book(50, 'B')
+        self.expense('900', first.pk)
+        self.ok('stage_expense.save', {'stage': self.stitch.pk, 'date': str(self.today), 'kind': 'other',
+            'payment_mode': 'credit', 'to_account': self.supplier.pk, 'amount': '50',
+            'notes': 'Stitching', 'product': second.pk})
+        selected = list(Transaction.objects.values_list('id', flat=True))
+        self.expense('20')
+        self.ok('costing.expenses', {'order': self.order.pk, 'selected': selected})
+        self.ok('costing.save', {'order': self.order.pk,
+            'extras': [{'label': 'Profit', 'mode': 'per_piece', 'amount': '5'}],
+            'commissions': [{'staff': self.staff.pk, 'rate': '2'}]})
+        p = self.state()['orders'][0]['production']
+        self.assertEqual((p['cash_total'], p['credit_total'], p['expense_total']), ('920.00', '50.00', '970.00'))
+        price = p['pricing']
+        self.assertEqual((price['expense_total'], price['rate'], price['total']), ('950.00', '17.0000', '1615.00'))
+        self.assertEqual([l['direct_cost'] for l in price['lines']], ['900.00', '50.00'])
+        self.assertEqual([l['amount'] for l in price['lines']], ['765.00', '850.00'])
+        self.apply()
+        bill = OrderBill.objects.get()
+        self.assertEqual([l['rate'] for l in bill.snapshot['lines']], ['17.0000', '17.0000'])
+        self.assertEqual(self.balance(self.customer), '1615.00')
+        self.assertEqual(self.balance(self.staff.account), '-190.00')
+        pdf = self.client.get(f'/export/bills/{bill.pk}/')
+        self.assertEqual(PdfReader(io.BytesIO(pdf.content)).pages[0].extract_text().count('17.0000'), 2)
+        self.expense('40')
+        self.assertEqual(self.state()['orders'][0]['production']['bill']['lines'], bill.snapshot['lines'])
+
+    def test_wasted_product_cost_is_spread_over_remaining_pieces(self):
+        first = self.book(8, 'A')
+        self.book(5, 'B')
+        self.expense('50', first.pk)
+        self.ok('quantity.add', {'stage': self.stitch.pk, 'book': first.pk, 'delta': -8, 'reason': 'Damaged'})
+        self.apply()
+        lines = OrderBill.objects.get().snapshot['lines']
+        self.assertEqual([(l['final'], l['rate'], l['amount']) for l in lines],
+                         [(0, '10.0000', '0.00'), (5, '10.0000', '50.00')])
+
+    def test_staff_cannot_read_or_change_owner_stages_even_after_renaming(self):
+        book = self.book()
+        cost = self.order.stages.get(code='costing')
+        self.ok('production_stage.save', {'id': cost.pk, 'name': 'Private review', 'state': 'active', 'notes': 'Owner notes'})
+        self.ok('production_stage.move', {'id': cost.pk, 'position': 2})
+        self.ok('quantity.add', {'stage': cost.pk, 'book': book.pk, 'delta': -2, 'reason': 'Private correction'})
+        change = QuantityChange.objects.get()
+        self.ok('stage_expense.save', {'stage': cost.pk, 'date': str(self.today), 'kind': 'other',
+            'payment_mode': 'credit', 'to_account': self.staff.account_id, 'amount': '50', 'notes': 'Private expense'})
+        self.client.force_login(self.worker)
+        state = self.client.get('/api/staff/state/').json()
+        visible = state['orders'][0]
+        self.assertEqual(visible['status'], 'confirmed')
+        self.assertEqual(visible['stage_name'], 'In production')
+        from studio.calendar_export import calendar_context
+        month = self.order.due_on.strftime('%Y-%m')
+        self.assertEqual(calendar_context(month, self.worker)['entries'][0]['status'], 'In production')
+        self.assertEqual(calendar_context(month, self.owner)['entries'][0]['status'], 'Costing')
+        self.assertEqual([(s['position'], s['name']) for s in visible['stages']],
+                         [(1, 'Cutting'), (2, 'Stitching'), (3, 'Printing')])
+        for private in ('Private review', 'Owner notes', 'Private correction', 'Private expense', 'costing', 'billing'):
+            self.assertNotIn(private, str(state))
+        p = visible['production']
+        self.assertEqual((p['stage_count'], p['final'], p['credit_total']), (3, 98, '50.00'))
+        self.assertNotIn(str(cost.pk), p['stage_quantities'])
+        self.assertEqual(p['expenses'], [])
+        for action, data in [
+            ('production_stage.save', {'id': cost.pk, 'state': 'done'}),
+            ('production_stage.transfer', {'id': self.stitch.pk, 'target': self.bill_stage.pk, 'complete': True}),
+            ('production_stage.transfer', {'id': cost.pk, 'target': self.cut.pk}),
+            ('production_stage.save', {'id': self.cut.pk, 'state': 'active'}),
+            ('stage_expense.save', {'stage': self.bill_stage.pk}),
+            ('quantity.add', {'stage': cost.pk, 'book': book.pk, 'delta': 1, 'reason': 'Extra'}),
+            ('quantity.void', {'id': change.pk, 'reason': 'Change'}),
+        ]:
+            with self.subTest(action=action, data=data):
+                self.assertEqual(self.post(action, data, staff=True).status_code, 403)
+        self.assertEqual(self.order.stages.get(state='active'), cost)
+        self.client.force_login(self.owner)
+        self.apply()
+        bill = OrderBill.objects.get()
+        self.client.force_login(self.worker)
+        p = self.client.get('/api/staff/state/').json()['orders'][0]['production']
+        self.assertTrue(p['quantities_locked'])
+        self.assertNotIn('bill', p)
+        self.assertNotIn('bill_history', p)
+        self.assertEqual(self.client.get(f'/export/bills/{bill.pk}/').status_code, 403)
 
     def test_tiny_shared_expense_never_makes_a_product_cost_negative(self):
         for name in ['A', 'B', 'C', 'D']:

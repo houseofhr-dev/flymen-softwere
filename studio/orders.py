@@ -16,15 +16,18 @@ def seed_stages(order, actor):
 
 
 def details(order, staff=False):
+    from .production import OWNER_STAGES, details as production_details, order_status_label
     stages = list(order.stages.all())
+    if staff:
+        stages = [s for s in stages if s.code not in OWNER_STAGES]
     files = list(order.files.all())
     active = next((s for s in stages if s.state == 'active'), None)
-    from .production import details as production_details
-    return {**production_details(order, staff), 'stage_name': active.name if active and order.status not in ('delivered', 'cancelled', 'ready', 'draft') else order.get_status_display(),
+    stage_name = active.name if active and order.status not in ('delivered', 'cancelled', 'ready', 'draft') else order_status_label(order, staff)
+    return {**production_details(order, staff), 'stage_name': stage_name,
         'stages': [{'id': item.pk, 'definition': item.definition_id, 'name': item.name,
-                    'code': item.code, 'position': item.position, 'state': item.state,
+                    'code': item.code, 'position': position if staff else item.position, 'state': item.state,
                     'notes': item.notes, 'updated_by': item.updated_by, 'updated_at': item.updated_at}
-                   for item in stages],
+                   for position, item in enumerate(stages, 1)],
         'files': [{'id': item.pk, 'name': item.name, 'kind': item.kind, 'size': item.size,
                    'uploaded_by': item.uploaded_by, 'uploaded_at': item.uploaded_at,
                    'url': f'/order-files/{item.pk}/',

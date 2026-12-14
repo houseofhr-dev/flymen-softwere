@@ -1,0 +1,199 @@
+/* Shared by the owner and assigned staff order pages. */
+.order-detail {
+  --pad: 1.25rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+.order-top, .order-title, .order-path, .order-path a, .order-info, .order-output,
+.order-progress > div, .order-pieces, .order-expenses dl > div {
+  display: flex;
+  align-items: center;
+  gap: .85rem;
+}
+.order-top, .order-output, .order-progress > div, .order-expenses dl > div {
+  justify-content: space-between;
+}
+.order-identity, .order-info > *, .order-detail .panel, .order-detail .stage-title > div { min-width: 0; }
+.order-path { font-size: .74rem; color: var(--muted); margin-bottom: .65rem; }
+.order-path a { gap: .15rem; color: var(--accent-ink); }
+.order-path a:hover { text-decoration: underline; }
+.order-path > span { border-left: 1px solid var(--line); padding-left: .85rem; }
+.order-detail :is(h1,h2,h3,dd,.order-path span,.badge,.production-expenses p,.quantity-history p) { overflow-wrap: anywhere; }
+.order-title { flex-wrap: wrap; gap: .65rem; }
+.order-title h1 { font-size: 1.52rem; letter-spacing: -.04em; }
+.order-title .badge { white-space: normal; max-width: 100%; font-size: .72rem; }
+.order-detail .heading-actions { width: auto; flex-wrap: wrap; gap: .45rem; }
+.order-top > .heading-actions { flex-shrink: 0; }
+.order-detail .button { min-height: 2.15rem; padding: .48rem .78rem; font-size: .75rem; gap: .36rem; }
+.order-detail .button i { width: 1rem; height: 1rem; }
+.order-detail .panel { border-radius: .65rem; }
+.order-detail .order-dashboard {
+  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+  gap: 1.15rem;
+  margin: 0;
+  background: none;
+  border: 0;
+}
+.order-facts, .order-expenses { display: flex; flex-direction: column; padding: var(--pad); }
+.order-facts { justify-content: space-between; gap: 1rem; }
+.order-info { gap: 1.35rem; }
+.order-photo { flex: 0 0 6.5rem; }
+.order-photo .button { width: 100%; cursor: pointer; font-size: .69rem; padding: .4rem .2rem; }
+.order-photo .button:only-child {
+  height: 6rem;
+  flex-direction: column;
+  border-style: dashed;
+  background: var(--soft);
+  color: var(--muted);
+  gap: .5rem;
+}
+.order-photo .button:hover { color: var(--accent-ink); border-color: var(--accent); }
+.order-photo .button:focus-within { outline: 2px solid var(--accent); }
+.order-thumbnail img { width: 100%; height: 5.5rem; object-fit: contain; display: block; border-radius: .4rem; background: var(--soft); }
+.order-thumbnail + .button { border: 0; min-height: 0; color: var(--accent-ink); }
+.order-thumbnail + .button i { display: none; }
+.order-fact-grid { flex: 1; margin: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.2fr); gap: 1.15rem 1rem; }
+.order-fact-grid dt, .order-expenses dt, .order-dashboard span { font-size: .75rem; color: var(--muted); }
+.order-fact-grid dd { margin: .32rem 0 0; font-size: .85rem; font-weight: 500; line-height: 1.35; }
+.order-fact-grid dd span { display: inline-block; margin-left: .3rem; font-size: .7rem; }
+.order-detail .order-notes { margin: 0; font-size: .78rem; background: var(--soft); padding: .7rem .9rem; border-radius: .35rem; }
+.order-output { gap: 1.5rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.order-progress { flex: 1; }
+.order-progress strong, .order-pieces strong { font-size: .85rem; font-weight: 600; color: var(--ink); }
+.order-progress progress { display: block; appearance: none; height: .35rem; border-radius: 2rem; overflow: hidden; margin-top: .5rem; accent-color: var(--accent); }
+.order-progress progress::-webkit-progress-value { background: var(--accent); }
+.order-progress progress::-moz-progress-bar { background: var(--accent); }
+.order-pieces { gap: 1rem; }
+.order-pieces span { display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap; }
+.order-expenses { justify-content: space-between; gap: 1rem; }
+.order-expenses h2 { font-size: .8rem; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.order-expenses .expense-amount { display: block; margin-top: .45rem; font-weight: 600; font-size: 1.65rem; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.expense-split { height: .42rem; border-radius: 1rem; overflow: hidden; background: var(--line); }
+.expense-split.has-expenses { background: var(--warning); }
+.expense-split > div { height: 100%; background: var(--accent); }
+.order-expenses dl { display: grid; gap: .7rem; margin: 0; }
+.order-expenses dt { display: flex; align-items: center; gap: .5rem; color: var(--ink); }
+.order-expenses dt::before { content: ''; width: .55rem; height: .55rem; border-radius: 2px; background: var(--accent); }
+.order-expenses dl > div + div dt::before { background: var(--warning); }
+.order-expenses dd { font-size: .9rem; font-weight: 550; margin: 0; text-align: right; }
+.order-detail .order-stages, .order-detail .order-media { margin: 0; }
+.order-detail .panel-head { border-radius: .65rem .65rem 0 0; padding: 1rem var(--pad); gap: .75rem; background: none; }
+.order-detail .panel-head h2 { font-size: 1rem; }
+.order-detail .stage-tabs {
+  position: relative;
+  padding: .25rem var(--pad) 1.1rem;
+  scrollbar-width: thin;
+  scroll-padding-inline: var(--pad);
+  gap: .55rem;
+}
+.order-detail .stage-tabs button {
+  flex: 1 0 8.3rem;
+  border-radius: .42rem;
+  gap: .4rem;
+  padding: .8rem .9rem;
+  border-color: var(--line);
+  background: var(--white);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.order-detail .stage-tabs button:hover { border-color: var(--accent); }
+.order-detail .stage-tabs button[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.order-detail .stage-tabs button span { font-weight: 550; font-size: .8rem; }
+.order-detail .stage-tabs button small { display: flex; align-items: center; gap: .35rem; font-size: .68rem; }
+.order-detail .stage-tabs button small::before { content: ''; width: .4rem; height: .4rem; border-radius: 50%; background: currentColor; }
+.order-detail .stage-tabs [aria-selected="true"] small { color: var(--accent-ink) !important; opacity: 1; }
+.order-detail .stage-tabs [data-state="done"] small { color: var(--success) !important; }
+.order-detail .stage-tabs [data-state="active"] small { color: var(--info) !important; }
+.order-detail .stage-content, .order-detail .no-order-stages { padding: var(--pad); }
+.order-detail .no-order-stages { color: var(--muted); font-size: .8rem; }
+.order-detail .stage-title { align-items: center; gap: .8rem; }
+.order-detail .stage-title h3 { font-size: .95rem; font-weight: 600; }
+.order-detail .stage-title + .order-notes { margin-top: .85rem; }
+.order-detail .production-section { margin-top: 1rem; padding-top: 1rem; }
+.order-detail .production-section-head { margin-bottom: .8rem; gap: .7rem; }
+.order-detail .production-section-head:last-child { margin: 0; }
+.order-detail .quiet-empty { padding: .55rem 0; }
+.order-detail .quantity-comparison { background: var(--soft); padding: .85rem 1rem; gap: 1.3rem; border-radius: .4rem; }
+.order-detail .quantity-comparison small { margin-left: auto; }
+.order-detail .quantity-history > div:first-child { border-top: 0; }
+.order-detail .price-heading { border-top: 1px solid var(--line); margin-top: 1.2rem; padding-top: 1.2rem; }
+.order-detail .order-rate-totals { gap: 1rem; justify-content: space-between; padding: 1rem; font-size: .75rem; }
+.order-detail .order-rate-totals strong { display: block; margin-top: .4rem; font-size: .92rem; }
+.order-detail .costing-table { min-width: 0; }
+.order-detail .costing-table td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.order-detail .costing-table :is(th,td) { padding: .8rem; }
+.order-detail .production-expenses :is(td,th) { padding: .8rem; white-space: normal; overflow-wrap: anywhere; }
+.order-detail .production-expenses .numeric { white-space: nowrap; }
+.stage-expense-list td:last-child, #costing-selection-form td:first-child { width: 1%; }
+.order-detail .production-total { padding-top: 1rem; }
+.order-detail .production-total strong { font-size: 1.1rem; }
+.order-detail .order-files { padding: 0 var(--pad) var(--pad); }
+@media (max-width: 1000px) {
+  .order-detail .order-dashboard { grid-template-columns: minmax(0,1fr); }
+  .order-expenses { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.25fr); align-items: center; }
+  .order-expenses .expense-split { grid-column: 1/-1; grid-row: 2; }
+}
+@media (min-width: 1001px) and (max-width: 1160px) {
+  .order-output { flex-wrap: wrap; gap: .85rem; }
+  .order-progress { flex-basis: 100%; }
+  .order-pieces { flex: 1; justify-content: space-between; }
+}
+@media (max-width: 640px) {
+  .order-detail { --pad: 1rem; gap: .9rem; }
+  .order-detail .order-dashboard { gap: .9rem; }
+  .order-top, .order-info, .order-output { flex-direction: column; align-items: stretch; gap: .9rem; }
+  .order-title h1 { font-size: 1.32rem; }
+  .order-top .heading-actions { justify-content: flex-start; }
+  .order-info .order-photo { order: 1; flex-basis: auto; display: flex; align-items: center; gap: .75rem; }
+  .order-photo .button:only-child { height: auto; flex-direction: row; }
+  .order-thumbnail img { width: 5rem; height: 4rem; }
+  .order-thumbnail + .button { width: auto; }
+  .order-fact-grid { gap: .9rem; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .order-fact-grid dd span { display: block; margin: .22rem 0 0; }
+  .order-pieces { justify-content: space-between; }
+  .order-expenses { gap: .85rem; }
+  .order-expenses .expense-amount { font-size: 1.15rem; }
+  .order-expenses dl > div { gap: .5rem; }
+  .order-expenses dd { font-size: .8rem; }
+  .order-detail .stage-tabs button { flex-basis: 7.5rem; padding: .65rem; }
+  .order-detail .stage-tabs:not(:has(button:nth-child(9))) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(6.5rem,100%),1fr));
+  }
+  .order-detail .stage-tabs:has(button:nth-child(4):last-child) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .order-detail .stage-title > .heading-actions { justify-content: flex-start; }
+  .order-detail .stage-title .button { padding-inline: .6rem; }
+  .order-detail .quantity-comparison { gap: .75rem; }
+  .order-detail .quantity-comparison small { flex-basis: 100%; }
+  .order-detail .costing-table :is(th,td) { padding: .65rem .3rem; font-size: .7rem; }
+  .order-detail .costing-table th { white-space: normal; }
+  .order-detail .production-expenses,
+  .order-detail .production-expenses tbody { display: block; min-width: 0; }
+  .order-detail .production-expenses thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .order-detail .production-expenses tr {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(0,auto);
+    gap: .4rem .65rem;
+    padding: .85rem 0;
+    border-top: 1px solid var(--line);
+    align-items: baseline;
+  }
+  .order-detail .production-expenses td { width: auto; min-width: 0; padding: 0; border: 0; white-space: normal; }
+  .order-detail .production-expenses td.numeric { grid-area: 1/2; font-weight: 600; }
+  .order-detail .stage-expense-list td:last-child { justify-self: end; }
+  .order-detail .stage-expense-list td:nth-child(2) { grid-area: 2/1; }
+  .order-detail #costing-selection-form tr { grid-template-columns: 1.5rem minmax(0,1fr) minmax(0,auto); }
+  #costing-selection-form td:first-child { grid-row: 1/3; }
+  #costing-selection-form td:nth-child(2) { grid-row: 1/3; }
+  #costing-selection-form td.numeric { grid-area: 1/3; }
+  #costing-selection-form td:nth-child(3) { grid-area: 2/3; justify-self: end; }
+  #costing-selection-form td[colspan] { grid-column: 1/-1; }
+  .order-detail .order-rate-totals { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); overflow-wrap: anywhere; }
+  .order-detail .order-rate-totals span:last-child { grid-column: 1/-1; }
+}

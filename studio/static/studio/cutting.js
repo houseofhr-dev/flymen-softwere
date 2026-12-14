@@ -11,7 +11,7 @@ window.createFlymenCutting = function(h) {
  const link=(o,path='')=>`#orders/${o.id}/cutting${path}`;
  const combo=(name,title)=>`<div class="field"><label for="${name}">${title}</label><div class="search-select"><input id="${name}" role="combobox" aria-label="${title}" aria-controls="${name}-options" aria-autocomplete="list" aria-expanded="false" autocomplete="off" placeholder="Search colours or fabrics"><div class="select-options" id="${name}-options" role="listbox" hidden></div></div></div>`;
  function page(o){
-  dispose();const p=o.production,books=p.books,editable=!p.bill&&!['draft','delivered','cancelled'].includes(o.status),part=route()[3];
+  dispose();const p=o.production,books=p.books,editable=!p.quantities_locked&&!['draft','delivered','cancelled'].includes(o.status),part=route()[3];
   if(part&&editable)return editor(o,part);
   draft=null;const sizes=[...new Set(books.flatMap(b=>b.sizes))];
   return heading('Cutting book',esc(o.number+' · '+o.title),`<a class="button" href="#orders/${o.id}">Order</a>`+(!h.staff?button('Colours / fabrics','cutting-colors',`data-order="${o.id}"`):'')+`<a class="button" href="/export/orders/${o.id}/cutting/">PDF</a><a class="button" href="/export/orders/${o.id}/cutting/?format=csv">CSV</a>`+(editable?`<a class="button primary" href="${link(o,'/new')}">Add product</a>`:''))+

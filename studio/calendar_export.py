@@ -9,6 +9,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 
 from .models import Event, Order
+from .production import order_status_label
 from .services import period
 
 
@@ -33,7 +34,7 @@ def calendar_context(month=None, user=None, selected_scope=None):
         orders = orders.filter(assigned_staff=staff)
     entries.extend(
         {'date': order.due_on, 'title': f'{order.number} · {order.title}', 'kind': 'Order delivery',
-         'status': order.get_status_display(), 'completed': False, 'notes': order.notes,
+         'status': order_status_label(order, staff), 'completed': False, 'notes': order.notes,
          'context': order.customer.name + (f' · {order.quantity} pieces' if order.quantity is not None else ''), 'created_by': order.created_by or 'Earlier record', 'updated_by': order.updated_by, 'updated_at': order.updated_at, 'source': 'order', 'id': order.pk}
         for order in orders
     )
