@@ -171,8 +171,11 @@ class CreditConversionMigrationTests(TransactionTestCase):
             saved_bill = apps.get_model('studio', 'OrderBill').objects.get(pk=bill.pk)
             self.assertEqual(saved_bill.snapshot, {'total': '30.00'})
             self.assertEqual(saved_bill.total, Decimal('30'))
-            self.assertEqual(balances()[bank.pk], Decimal('1000'))
-            self.assertEqual(balances()[supplier.pk], Decimal('5'))
         finally:
             executor = MigrationExecutor(connection)
             executor.migrate(executor.loader.graph.leaf_nodes())
+        # The ledger uses current models, so check it after restoring the latest schema.
+        self.assertEqual(balances()[bank.pk], Decimal('1000'))
+        self.assertEqual(balances()[supplier.pk], Decimal('5'))
+        current_order = executor.loader.project_state().apps.get_model('studio', 'Order')
+        self.assertIsNone(current_order.objects.get(pk=order.pk).selling_price_override)

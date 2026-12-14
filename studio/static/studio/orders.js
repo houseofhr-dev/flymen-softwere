@@ -10,9 +10,52 @@ window.createFlymenOrders=function(h){
  function dispose(){pickers.forEach(p=>p.destroy());pickers=[];}
  document.querySelector('#dialog').addEventListener('close',dispose);
  function table(rows){return rows.length?`<div class="order-list"><div class="order-list-head"><span>Order / customer</span><span>Follow-up</span><span>Expected finish</span><span>Stage</span></div>${rows.map(o=>`<a class="order-list-row" href="#orders/${o.id}" aria-label="Open ${esc(o.number)}"><span class="order-list-title"><small>${esc(o.number)}</small><strong>${esc(o.title)}</strong><span>${esc(o.customer_name)}</span></span><span class="order-followup">${esc((o.assigned_names||[]).join(', ')||'—')}</span><span class="order-due"><small>Expected finish</small>${dateText(o.due_on,{year:'numeric'})}<small>${production.deadline(o)} · ${o.production?.progress||0}%</small></span><span class="badge ${['ready','delivered'].includes(o.status)?'tone-success':o.status==='cancelled'?'tone-danger':'tone-info'}">${esc(o.stage_name||label(o.status))}</span></a>`).join('')}</div>`:'<div class="empty-state"><h3>No orders yet</h3><p>Your production orders appear here.</p></div>';}
+ function listRow(o){
+  const p=o.production, cover=o.files.find(f=>f.kind==='cover'&&f.preview);
+  const finished=['ready','delivered'].includes(o.status);
+  const stageTone=finished?'success':o.status==='cancelled'?'danger':'info';
+  const dueTone=finished?'success':['cancelled','draft'].includes(o.status)?'muted':p.days_left<0?'danger':p.days_left<=3?'warning':'muted';
+  const pieces=p.books.length?p.final:o.quantity;
+  const deadline=o.status==='ready'?'Ready':o.status==='draft'?'Draft':production.deadline(o);
+  return `<a class="order-list-row order-entry" href="#orders/${o.id}" aria-label="Open ${esc(o.number)}">
+    <span class="entry-order">
+      <span class="entry-cover">${cover?`<img src="${cover.preview}" loading="lazy" alt="">`:icon('orders')}</span>
+      <span class="entry-pair"><strong>${esc(o.title)}</strong><small>${esc(o.number)}</small></span>
+    </span>
+    <span class="entry-pair entry-customer"><strong>${esc(o.customer_name)}</strong><small>${esc(o.assigned_names?.join(', ')||'Unassigned')}</small></span>
+    <span class="entry-stage"><span class="badge tone-${stageTone}">${esc(o.stage_name||label(o.status))}</span>
+      ${p.stage_count?`<span class="entry-progress"><progress value="${p.done_count}" max="${p.stage_count}" aria-label="Completed stages"></progress>${p.progress}%</span>`:''}</span>
+    <span class="entry-pair entry-pieces"><strong>${pieces??'—'}</strong><small>${p.books.length?p.expected+' expected':'Pieces'}</small></span>
+    <span class="entry-pair entry-expenses"><small>Expenses</small><strong>${money(p.expense_total)}</strong></span>
+    <span class="entry-pair entry-deadline"><strong>${dateText(o.due_on,{year:'numeric'})}</strong><small class="tone-${dueTone}">${deadline}</small></span>
+    <span class="entry-open">${icon('chevron')}</span>
+  </a>`;
+ }
+
  function list(){
   const statuses=h.staff?['confirmed','cutting','ready','delivered']:['confirmed','cutting','costing','billing','ready','delivered','cancelled','draft'];
-  const rows=h.state().orders.filter(o=>!o.archived&&matches(o,['title','number','customer_name'])&&(!h.filters().status||o.status===h.filters().status));return heading('Orders','',h.staff?'':button('Create order','new-order','',true,'plus'))+`<div class="toolbar">${search('Search orders or customers…')}${filterSelect('status',[['','All statuses'],...statuses.map(v=>[v,label(v)])])}</div><section class="panel">${table(rows)}</section>`;}
+  const all=h.state().orders.filter(o=>!o.archived);
+  const searched=all.filter(o=>matches({...o,team:o.assigned_names?.join(' ')},['title','number','customer_name','team','stage_name']));
+  const current=h.filters().status||'';
+  const active=o=>!['draft','cancelled','ready','delivered'].includes(o.status);
+  const groups=[['','All orders'],['active','In production'],['overdue','Overdue'],['ready','Ready']];
+  const inGroup=(o,key)=>key==='active'?active(o):key==='overdue'?active(o)&&o.production.days_left<0:!key||o.status===key;
+  const rows=searched.filter(o=>inGroup(o,current));
+  const options=[['','All statuses'],['active','In production'],['overdue','Overdue'],...statuses.map(v=>[v,label(v)])];
+  const filters=groups.map(([key,title])=>`<button type="button" data-action="filter-orders" data-status="${key}" aria-pressed="${current===key}">
+    ${title}<span>${searched.filter(o=>inGroup(o,key)).length}</span></button>`).join('');
+  return `<div class="orders-page">
+    ${heading('Orders','',h.staff?'':button('Create order','new-order','',true,'plus'))}
+    <section class="panel order-register">
+      <div class="register-tools"><div class="order-groups" role="group" aria-label="Filter orders">${filters}</div>
+        <div class="register-search">${search('Search orders…')}${filterSelect('status',options)}</div>
+      </div>
+      ${rows.length?`<div class="order-columns"><span>Order</span><span>Customer / Follow-up</span><span>Stage</span><span>Pieces</span><span>Expenses</span><span>Expected finish</span><span></span></div>
+        ${rows.map(listRow).join('')}`:`<div class="empty-state"><h3>${all.length?'No matching orders':h.staff?'No assigned orders':'No orders yet'}</h3>
+          ${all.length?button('Clear filters','clear-order-filters'):''}</div>`}
+    </section>
+  </div>`;
+ }
  function form(id){
   if(h.staff)return;dispose();const o=id?h.state().orders.find(o=>o.id===Number(id)):{};if(!o)return;
   const customers=h.state().accounts.filter(a=>!a.archived&&!['company','staff'].includes(a.kind));
@@ -81,7 +124,14 @@ window.createFlymenOrders=function(h){
  function addStage(id){stageForm(id);}
  async function upload(input){if(uploading)return;const files=[...input.files],kind=input.dataset.orderUpload,order=input.dataset.order;if(!files.length)return;uploading=true;h.render();try{for(const file of files){if(file.size>25*1024*1024)throw new Error(file.name+' exceeds 25 MB.');const form=new FormData();form.set('file',file);form.set('kind',kind);form.set('revision',h.state().revision);form.set('request_id',crypto.randomUUID());const response=await fetch(`/api/orders/${order}/files/`,{method:'POST',headers:{'X-CSRFToken':h.csrf()},body:form});if(response.status===401){location.href='/login/';return;}const data=await response.json();if(!response.ok){if(data.conflict)await h.refresh();throw new Error(data.error||'Upload failed. Try again.');}await h.refresh();}h.notify('Files uploaded');}catch(error){h.notify(error.message);}finally{uploading=false;h.render();}}
  document.addEventListener('change',event=>{if(event.target.matches('[data-order-upload]')&&!h.staff)upload(event.target);});
- const actions={'new-order':()=>form(),'delete-order':t=>deleteForm(t.dataset.id),'edit-order':t=>form(t.dataset.id),'view-order':t=>{location.hash='orders/'+t.dataset.id;},'manage-stages':t=>stageManager(t.dataset.order),'edit-stage':t=>stageForm(t.dataset.order,t.dataset.id),'add-order-stage':t=>addStage(t.dataset.id),'select-order-stage':t=>{
+ const actions={
+  'filter-orders':t=>{
+   h.filters().status=t.dataset.status;
+   h.render();
+   document.querySelector('.order-groups [aria-pressed="true"]')?.focus({preventScroll:true});
+  },
+  'clear-order-filters':()=>{Object.assign(h.filters(),{search:'',status:''});h.render();},
+  'new-order':()=>form(),'delete-order':t=>deleteForm(t.dataset.id),'edit-order':t=>form(t.dataset.id),'view-order':t=>{location.hash='orders/'+t.dataset.id;},'manage-stages':t=>stageManager(t.dataset.order),'edit-stage':t=>stageForm(t.dataset.order,t.dataset.id),'add-order-stage':t=>addStage(t.dataset.id),'select-order-stage':t=>{
   selectedStages.set(Number(t.dataset.order),Number(t.dataset.id));
   h.render();
   document.querySelector('.stage-tabs [aria-selected="true"]')?.focus({preventScroll:true});

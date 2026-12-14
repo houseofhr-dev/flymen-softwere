@@ -105,6 +105,8 @@ class Order(AuditedRecord):
     deletion_reason = models.CharField(max_length=300, blank=True)
     costing_extras = models.JSONField(null=True, blank=True)
     costing_commissions = models.JSONField(null=True, blank=True)
+    selling_price_override = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True,
+                                                 validators=[MinValueValidator(Decimal('0.01'))])
 
     def require_active(self):
         if self.archived:

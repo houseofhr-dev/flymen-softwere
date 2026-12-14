@@ -168,8 +168,11 @@ def pricing(order):
                       'unit_cost': format(cost / count if count else ZERO, '.4f'), 'extras': additions,
                       'commissions': commission_rows, 'commission_total': money(commission)})
     # Product allocations explain costs, but every finished piece sells at one order rate.
-    total = total_cost + extras_total + commission_total if total_quantity else ZERO
-    rate = format(total / total_quantity if total_quantity else ZERO, '.4f')
+    calculated = total_cost + extras_total + commission_total if total_quantity else ZERO
+    calculated_rate = calculated / total_quantity if total_quantity else ZERO
+    override = order.selling_price_override
+    total = calculated if override is None else override * total_quantity
+    rate = format(calculated_rate if override is None else override, '.4f')
     # Round cumulative shares, never the displayed rate. Even a repeating decimal
     # reconciles exactly to the selected expenses, profit and commissions.
     pieces, allocated = 0, ZERO
@@ -181,6 +184,9 @@ def pricing(order):
     if total_quantity and (total <= 0 or total > Decimal('999999999999.99')):
         errors.append('The bill total must be positive and below ₹1 trillion.')
     return {'lines': lines, 'expense_total': money(total_cost), 'quantity': total_quantity, 'rate': rate,
+            'calculated_rate': format(calculated_rate, '.4f'), 'calculated_total': money(calculated),
+            'manual_rate': money(override) if override is not None else None,
+            'price_adjustment': money(total - calculated),
             'total': money(total), 'errors': errors, 'expense_ids': [p.pk for p in payments],
             'extras_total': money(extras_total), 'commission_total': money(commission_total)}
 
@@ -384,6 +390,8 @@ def mutate(action, data, actor):
         item = record(QuantityChange, data['id']) if data.get('id') else QuantityChange(
             stage=record(OrderStage, data.get('stage')), book=record(CuttingBook, data.get('book')))
         order = checked_stage(item.stage, actor)
+        if action == 'quantity.add' and item.stage.code in OWNER_STAGES:
+            raise ValidationError('Adjust pieces on a production stage instead.')
         editable_pricing(order)
         if item.book.order_id != order.pk:
             raise ValidationError('Choose a product from this order.')
@@ -406,6 +414,8 @@ def mutate(action, data, actor):
     elif action == 'stage_expense.save':
         stage = record(OrderStage, data.get('stage'))
         order = checked_stage(stage, actor)
+        if stage.code in OWNER_STAGES:
+            raise ValidationError('Add expenses on a production stage instead.')
         if data.get('kind') not in ('travel', 'other'):
             raise ValidationError('Choose Travel or Other expense.')
         product = record(CuttingBook, data['product']) if data.get('product') else None
@@ -456,6 +466,23 @@ def mutate(action, data, actor):
                 RecordChange.objects.create(kind='transaction', record_id=item.pk, actor=actor.username,
                     action='costing', description='Included in costing' if included else 'Excluded from costing')
         message = f'Costing expenses saved · {order.number} · {len(set(ids))} selected'
+    elif action == 'costing.price':
+        order = checked_order(record(Order, data.get('order')), actor, owner_only=True)
+        editable_pricing(order)
+        if 'rate' not in data:
+            raise ValidationError('Enter a price per piece or choose the calculated price.')
+        if data['rate'] is None:
+            order.selling_price_override = None
+            message = f'Calculated selling price restored · {order.number}'
+        else:
+            rate = decimal(data['rate'])
+            if rate <= ZERO:
+                raise ValidationError('Enter a selling price greater than zero.')
+            if rate * quantity_state(order)['final'] > Decimal('999999999999.99'):
+                raise ValidationError('The bill total must be below ₹1 trillion.')
+            order.selling_price_override = rate
+            message = f'Selling price set · {order.number} · ₹{money(rate)} per piece'
+        stamp(order, actor)
     elif action == 'costing.save':
         book = record(CuttingBook, data.get('id')) if not data.get('order') else None
         order = checked_order(record(Order, data['order']) if book is None else book.order, actor, owner_only=True)

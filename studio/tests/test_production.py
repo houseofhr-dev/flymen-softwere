@@ -86,7 +86,8 @@ class ProductionTests(TestCase):
     def test_quantity_history_tracks_each_stage_and_prevents_negative_intermediate_counts(self):
         book = self.book(100)
         self.ok('quantity.add', {'stage': self.stitch.pk, 'book': book.pk, 'delta': -7, 'reason': 'Damaged seams'})
-        self.ok('quantity.add', {'stage': self.bill_stage.pk, 'book': book.pk, 'delta': 2, 'reason': 'Recovered pieces'})
+        printing = self.order.stages.get(name='Printing')
+        self.ok('quantity.add', {'stage': printing.pk, 'book': book.pk, 'delta': 2, 'reason': 'Recovered pieces'})
         p = self.state()['orders'][0]['production']
         self.assertEqual((p['expected'], p['final']), (100, 95))
         self.assertEqual(p['stage_quantities'][str(self.stitch.pk)], {'before': 100, 'change': -7, 'after': 93})
@@ -217,15 +218,77 @@ class ProductionTests(TestCase):
         self.assertEqual([(l['final'], l['rate'], l['amount']) for l in lines],
                          [(0, '10.0000', '0.00'), (5, '10.0000', '50.00')])
 
+    def test_financial_stages_do_not_take_new_expenses_or_quantity_changes(self):
+        book = self.book()
+        for stage in self.order.stages.filter(code__in=['billing', 'costing']):
+            with self.subTest(stage=stage.name):
+                self.assertEqual(self.post('quantity.add', {'stage': stage.pk, 'book': book.pk,
+                    'delta': 1, 'reason': 'Recovered'}).status_code, 400)
+                for mode in ('cash', 'credit'):
+                    result = self.post('stage_expense.save', {'stage': stage.pk, 'date': str(self.today),
+                        'kind': 'other', 'payment_mode': mode, 'from_account': self.bank.pk,
+                        'to_account': self.supplier.pk, 'amount': '20', 'notes': 'Printing'})
+                    self.assertEqual(result.status_code, 400)
+        self.assertFalse(QuantityChange.objects.exists())
+        self.assertFalse(Transaction.objects.exists())
+
+    def test_manual_price_is_per_piece_and_commission_is_independent(self):
+        first = self.book(45, 'A')
+        self.book(50, 'B')
+        self.expense('950', first.pk)
+        self.ok('costing.save', {'order': self.order.pk, 'extras': [{'label': 'Profit', 'amount': '5', 'mode': 'per_piece'}],
+            'commissions': [{'staff': self.staff.pk, 'rate': '2'}]})
+        data = {'order': self.order.pk, 'rate': '16.25'}
+        self.ok('costing.price', data)
+        price = self.state()['orders'][0]['production']['pricing']
+        self.assertEqual((price['calculated_rate'], price['manual_rate'], price['total'], price['price_adjustment']),
+                         ('17.0000', '16.25', '1543.75', '-71.25'))
+        self.assertEqual([l['amount'] for l in price['lines']], ['731.25', '812.50'])
+        self.assertEqual(self.balance(self.customer), '0.00')
+        self.ok('quantity.add', {'book': first.pk, 'stage': self.stitch.pk, 'delta': -5, 'reason': 'Damaged'})
+        self.expense('40')
+        self.apply()
+        bill = OrderBill.objects.get()
+        self.assertEqual(bill.snapshot['calculated_total'], '1620.00')
+        self.assertEqual(bill.snapshot['manual_rate'], '16.25')
+        self.assertEqual([l['rate'] for l in bill.snapshot['lines']], ['16.2500', '16.2500'])
+        self.assertEqual(self.balance(self.customer), '1462.50')
+        self.assertEqual(self.balance(self.staff.account), '-180.00')
+        for rate in (None, '20'):
+            self.assertEqual(self.post('costing.price', {**data, 'rate': rate}).status_code, 400)
+        self.ok('bill.void', {'id': bill.pk, 'reason': 'Correct price'})
+        self.ok('costing.price', {**data, 'rate': None})
+        price = self.state()['orders'][0]['production']['pricing']
+        self.assertIsNone(price['manual_rate'])
+        self.assertEqual((price['total'], price['rate']), ('1620.00', '18.0000'))
+        bill.refresh_from_db()
+        self.assertEqual(bill.total, Decimal('1462.50'))
+
+    def test_manual_price_validation_and_access(self):
+        self.book(2)
+        data = {'order': self.order.pk}
+        for rate in ('', '0', '1.005', '-25', 'NaN', '500000000000'):
+            self.assertEqual(self.post('costing.price', {**data, 'rate': rate}).status_code, 400)
+        self.ok('costing.price', {**data, 'rate': '32.50'})
+        self.assertEqual(self.post('costing.price', data).status_code, 400)
+        self.client.force_login(self.worker)
+        self.assertEqual(self.post('costing.price', {**data, 'rate': None}, staff=True).status_code, 403)
+        worker_order = self.client.get('/api/staff/state/').json()['orders'][0]
+        self.assertNotIn('selling_price_override', worker_order)
+        self.assertIsNone(worker_order['production']['pricing'])
+        self.client.force_login(self.owner)
+        self.apply()
+        self.assertEqual(self.balance(self.customer), '65.00')
+
     def test_staff_cannot_read_or_change_owner_stages_even_after_renaming(self):
         book = self.book()
         cost = self.order.stages.get(code='costing')
         self.ok('production_stage.save', {'id': cost.pk, 'name': 'Private review', 'state': 'active', 'notes': 'Owner notes'})
         self.ok('production_stage.move', {'id': cost.pk, 'position': 2})
-        self.ok('quantity.add', {'stage': cost.pk, 'book': book.pk, 'delta': -2, 'reason': 'Private correction'})
-        change = QuantityChange.objects.get()
-        self.ok('stage_expense.save', {'stage': cost.pk, 'date': str(self.today), 'kind': 'other',
-            'payment_mode': 'credit', 'to_account': self.staff.account_id, 'amount': '50', 'notes': 'Private expense'})
+        # Orders may still contain entries saved before financial stages were restricted.
+        change = QuantityChange.objects.create(stage=cost, book=book, delta=-2, reason='Private correction')
+        Transaction.objects.create(stage=cost, order=self.order, kind='credit', payment_mode='credit',
+            affect_from=False, to_account=self.staff.account, amount=50, notes='Private expense')
         self.client.force_login(self.worker)
         state = self.client.get('/api/staff/state/').json()
         visible = state['orders'][0]

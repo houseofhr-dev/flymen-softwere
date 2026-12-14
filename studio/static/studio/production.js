@@ -72,30 +72,41 @@ window.createFlymenProduction = function(h) {
       <tbody>${lines.map(l=>`<tr><td><strong>${esc(l.name)}</strong>${showCosts&&l.cost?`<small>Cost ${money(l.cost)}${l.final?' · '+rateText(l.unit_cost)+'/pc':''} · Commission ${money(l.commission_total)}</small>`:''}</td><td class="numeric">${l.final}</td><td class="numeric">${rateText(l.rate)}</td><td class="numeric">${money(l.amount)}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
+  const priceButton = o => canWork(o) && !o.production.bill
+    ? button('Edit price','edit-price',attrs(o),false,'edit') : '';
+
+  function priceNote(price) {
+    if(price.manual_rate===null) return '';
+    return `<div class="price-override"><span class="badge tone-info">Manual price</span>
+      <span>Calculated ${rateText(price.calculated_rate)} / pc</span>
+      <span>Bill adjustment <strong>${Number(price.price_adjustment)>0?'+':''}${money(price.price_adjustment)}</strong></span></div>`;
+  }
+
   function costingPanel(o) {
     const p=o.production, price=p.pricing, locked=!!p.bill||!canWork(o);
     const shown=p.bill||price;
     return `<div class="production-section">
       <div class="production-section-head"><h3>Order expenses</h3><strong>${money(p.expense_total)}</strong></div>${costSelection(o)}
       <div class="production-section-head price-heading"><div><h3>${p.bill?'Applied prices':'Selling price'}</h3>
-        <p class="record-by">${p.bill?'Prices are fixed on the issued bill.':'Selected expenses, profit and commission divided by all final pieces.'}</p></div>
-        ${locked?'':button('Profit & commission','edit-costing',attrs(o))}</div>
+        <p class="record-by">${p.bill?'Prices are fixed on the issued bill.':price.manual_rate!==null?'Manual price applies to every final piece.':'Selected expenses, profit and commission divided by all final pieces.'}</p></div>
+        ${locked?'':`<div class="heading-actions">${button('Profit & commission','edit-costing',attrs(o))}${priceButton(o)}</div>`}</div>
       ${!p.bill?`<div class="order-rate-totals">
         <span>Expenses <strong>${money(price.expense_total)}</strong></span><span>Profit / additions <strong>${money(price.extras_total)}</strong></span>
         <span>Commission <strong>${money(price.commission_total)}</strong></span><span>Final pieces <strong>${p.final}</strong></span>
         <span>Price per piece <strong>${p.final?rateText(price.rate):'—'}</strong></span></div>`:''}
+      ${!p.bill?priceNote(price):''}
       ${shown.lines.length?pricingTable(shown.lines,true):''}
       ${!p.bill&&price.errors.length?`<p class="form-hint">${esc(price.errors.join(' '))}</p>`:''}
-      <div class="production-total"><span>${p.bill?'Bill total':'Calculated bill'}</span><strong>${money(shown.total)}</strong></div>
+      <div class="production-total"><span>${p.bill||price.manual_rate!==null?'Bill total':'Calculated bill'}</span><strong>${money(shown.total)}</strong></div>
     </div>`;
   }
 
   function billingPanel(o) {
     const p = o.production, b = p.bill;
-    return `<div class="production-section"><div class="production-section-head"><h3>${b ? esc(b.number) : 'Bill preview'}</h3><div class="heading-actions">${b ? `<a class="button" href="/export/bills/${b.id}/">Download bill</a><a class="button" href="#transactions/close/${b.id}">${b.closed?'Reopen bill':'Close bill'}</a>` + (!b.closed&&Number(b.pending)>0?button('Record receipt','production-receipt',attrs(o),true):'') : button('Apply bill','apply-bill',attrs(o),true)}</div></div>
+    return `<div class="production-section"><div class="production-section-head"><h3>${b ? esc(b.number) : 'Bill preview'}</h3><div class="heading-actions">${b ? `<a class="button" href="/export/bills/${b.id}/">Download bill</a><a class="button" href="#transactions/close/${b.id}">${b.closed?'Reopen bill':'Close bill'}</a>` + (!b.closed&&Number(b.pending)>0?button('Record receipt','production-receipt',attrs(o),true):'') : canWork(o)?priceButton(o)+button('Apply bill','apply-bill',attrs(o),true):''}</div></div>
       ${b ? `<div class="bill-summary"><div><small>Billed</small><strong>${money(b.total)}</strong></div><div><small>Received</small><strong>${money(b.received)}</strong></div><div><small>Pending</small><strong>${money(b.pending)}</strong></div><div><small>${Number(b.pending)>0?'Unpaid for':'Status'}</small><strong>${Number(b.pending)>0?b.age_days+' days':'Paid'}</strong></div></div>
         <p class="record-by">Applied ${dateText(b.date)} by ${esc(b.actor)}${b.due_on?' · Due '+dateText(b.due_on):''}${b.overdue_days?' · '+b.overdue_days+' days overdue':''}</p>${pricingTable(b.lines)}
-        <div class="stage-controls">${button('Reverse bill','reverse-bill',attrs(o,b))}</div>` : `${pricingTable(p.pricing.lines)}<div class="production-total"><span>Bill total</span><strong>${money(p.pricing.total)}</strong></div><p class="record-by">Applying posts the customer charge and staff commission. Draft costing does not change balances.</p>${p.pricing.errors.length?`<p class="form-hint">${esc(p.pricing.errors.join(' '))}</p>`:''}`}
+        <div class="stage-controls">${button('Reverse bill','reverse-bill',attrs(o,b))}</div>` : `${priceNote(p.pricing)}${pricingTable(p.pricing.lines)}<div class="production-total"><span>Bill total</span><strong>${money(p.pricing.total)}</strong></div><p class="record-by">Applying posts the customer charge and staff commission. Draft costing does not change balances.</p>${p.pricing.errors.length?`<p class="form-hint">${esc(p.pricing.errors.join(' '))}</p>`:''}`}
       ${p.bill_history.length?`<details class="bill-history"><summary>Previous bills</summary>${p.bill_history.map(v=>`<p><a href="/export/bills/${v.id}/">${esc(v.number)}</a> · Reversed by ${esc(v.actor)} · ${esc(v.void_reason)}</p>`).join('')}</details>`:''}</div>`;
   }
 
@@ -104,14 +115,18 @@ window.createFlymenProduction = function(h) {
     if (!s) return '<p class="quiet-empty">Add a stage to begin.</p>';
     const p = o.production, q = p.stage_quantities[s.id] || {before:0,change:0,after:0};
     const changes = p.changes.filter(c=>c.stage===s.id), work = canWork(o);
-    return `<div class="stage-title"><div><h3>${s.position}. ${esc(s.name)}</h3><p>${s.state==='active'?'In progress':s.state==='done'?'Complete':'Pending'}</p></div><div class="heading-actions">${work?button('Update','production-stage-edit',attrs(o,s)) + (o.stages.length>1?button('Transfer','production-transfer',attrs(o,s)):'') + (!h.staff?button('Move','production-stage-move',attrs(o,s))+button('Remove','remove-order-stage',attrs(o,s)):''):''}</div></div>
+    const header = `<div class="stage-title"><div><h3>${s.position}. ${esc(s.name)}</h3><p>${s.state==='active'?'In progress':s.state==='done'?'Complete':'Pending'}</p></div><div class="heading-actions">${work?button('Update','production-stage-edit',attrs(o,s)) + (o.stages.length>1?button('Transfer','production-transfer',attrs(o,s)):'') + (!h.staff?button('Move','production-stage-move',attrs(o,s))+button('Remove','remove-order-stage',attrs(o,s)):''):''}</div></div>
       ${s.notes?`<p class="order-notes">${esc(s.notes)}</p>`:''}
-      ${s.code==='cutting'?cuttingPanel(o):s.code==='costing'?costingPanel(o):s.code==='billing'?billingPanel(o):''}
+      `;
+    const updated=s.updated_by?`<p class="record-by">Updated by ${esc(s.updated_by)}</p>`:'';
+    if(s.code==='costing')return header+costingPanel(o)+updated;
+    if(s.code==='billing')return header+billingPanel(o)+updated;
+    return header+`${s.code==='cutting'?cuttingPanel(o):''}
       <div class="production-section"><div class="production-section-head"><h3>Quantity</h3>${work&&!p.quantities_locked&&p.books.length?button('Adjust pieces','adjust-quantity',attrs(o,s)):''}</div>
         <div class="quantity-comparison"><span>In <strong>${q.before}</strong></span><span>Change <strong>${sign(q.change)}</strong></span><span>Out <strong>${q.after}</strong></span><small>${p.expected} originally expected</small></div>
         ${changes.length?`<div class="quantity-history">${changes.map(c=>`<div class="${c.void?'reversed':''}"><div><strong>${sign(c.delta)} · ${esc(p.books.find(b=>b.id===c.book)?.name||'Product')}</strong><p>${esc(c.reason)}</p><small>${esc(c.actor)}${c.void?' · Reversed: '+esc(c.void_reason):''}</small></div>${!c.void&&!p.quantities_locked&&work?button('Reverse','reverse-quantity',attrs(o,c)):''}</div>`).join('')}</div>`:''}</div>
       <div class="production-section"><div class="production-section-head"><h3>Stage expenses</h3>${work?button('Add expense','add-stage-expense',attrs(o,s),true,'plus'):''}</div>${expensesTable(o,s.id)}</div>
-      <p class="record-by">${s.updated_by?'Updated by '+esc(s.updated_by):''}</p>`;
+      ${updated}`;
   }
 
   function customForm(title, content, action, values) {
@@ -140,7 +155,7 @@ window.createFlymenProduction = function(h) {
     return `<form id="costing-selection-form" data-order="${o.id}" ${costDrafts.has(o.id)?'data-dirty="true"':''}><p class="form-error hidden" role="alert"></p><div class="table-wrap"><table class="production-expenses"><thead><tr><th>Use</th><th>Expense / stage</th><th>Mode</th><th class="numeric">Amount</th></tr></thead><tbody>${rows.map(e=>`<tr class="${e.void?'reversed':''}"><td><input type="checkbox" name="expense" value="${e.id}" aria-label="Include ${esc(e.number)}" ${selected.includes(e.id)&&!e.void?'checked':''} ${locked||e.void?'disabled':''}></td><td><strong>${esc(e.to_name)}</strong><small>${esc(e.number)} · ${esc(e.stage_name)} · ${dateText(e.date)}</small>${e.product?`<small>${esc(p.books.find(b=>b.id===e.product)?.name)}</small>`:''}<p>${esc(e.notes)}</p><small>${esc(e.actor)}${e.void?' · Reversed':''}</small></td><td><span class="badge ${e.payment_mode==='credit'?'tone-warning':'tone-info'}">${e.payment_mode==='credit'?'Credit':'Cash'}</span></td><td class="numeric">${money(e.amount)}</td></tr>`).join('')||'<tr><td colspan="4">No expenses yet.</td></tr>'}</tbody></table></div><div class="cost-selection-footer"><span>Selected for cost <strong id="selected-cost-total">${money(String(total/100n)+'.'+String(total%100n).padStart(2,'0'))}</strong></span>${!locked&&rows.some(e=>!e.void)?'<button type="submit" class="button">Save selection</button>':''}</div><p class="record-by">${p.bill?'Applied bill pricing is fixed.':locked?'Reopen the order to change the selection.':'Select the expenses to include. Account balances stay unchanged.'}</p></form>`;
   }
   function expensePage(o,stageId){
-    const s=o.stages.find(s=>s.id===Number(stageId));if(!s||!canWork(o))return h.heading('Stage unavailable','',`<a class="button" href="#orders/${o.id}">Order</a>`);
+    const s=o.stages.find(s=>s.id===Number(stageId));if(!s||['costing','billing'].includes(s.code)||!canWork(o))return h.heading('Stage unavailable','',`<a class="button" href="#orders/${o.id}">Order</a>`);
     if(!expenseDraft||expenseDraft.key!==location.hash)expenseDraft={key:location.hash,date:h.state().today,time:new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata',hour12:false}).slice(0,5),kind:'other',payment_mode:'cash',from_account:'',to_account:'',amount:'',product:'',notes:''};
     const d=expenseDraft;
     return h.heading(d.payment_mode==='credit'?'Credit':'Payment','',`<a class="button" href="#orders/${o.id}">Order</a>`)+`<p class="record-by">${esc(o.number)} · ${esc(s.name)}</p><section class="panel editor-panel"><form id="stage-expense-form" data-order="${o.id}" data-stage="${s.id}"><p class="form-error hidden" role="alert"></p><div class="form-grid">${efield('amount','Amount (₹)','number',d.amount,'required min="0.01" step="0.01"')}${eselect('payment_mode','Cash / credit',[['cash','Cash'],['credit','Credit']],d.payment_mode)}${efield('date','Date','date',d.date,'required')}${efield('time','Time · IST','time',d.time,'required')}${d.payment_mode==='credit'?'':combo('from_account','From account')}${combo('to_account','To account')}${!h.staff?'<div id="expense-preview" class="posting-preview span-2"></div>':''}${eselect('kind','Expense type',[['travel','Travel'],['other','Other']],d.kind)}${eselect('product','Allocate to',[['','All products'],...o.production.books.map(b=>[b.id,b.name])],d.product,false)}${efield('notes','Description','textarea',d.notes,'required maxlength="1000" rows="2"')}</div><p class="record-by">${d.payment_mode==='credit'?'Credit records money owed to the selected account. Cash and bank balances do not change.':'Cash records a payment between the selected accounts.'}</p><div class="form-actions"><a class="button" href="#orders/${o.id}">Cancel</a><button class="button primary" type="submit">${d.payment_mode==='credit'?'Save credit':'Save payment'}</button></div></form></section>`;
@@ -162,6 +177,35 @@ window.createFlymenProduction = function(h) {
 
   function quantityForm(orderId,stageId){const o=order(orderId);formModal('Adjust pieces','quantity.add',select('book','Product',o.production.books.map(b=>[b.id,`${b.name} · ${b.final} current`]))+field('delta','Pieces added / removed','number','-1','required step="1" min="-1000000" max="1000000"')+field('reason','Reason','textarea','','required maxlength="500" rows="2"')+`<input type="hidden" name="stage" value="${stageId}">`,{},'Use a negative number for a reduction.');}
 
+  function priceForm(orderId) {
+    const o=order(orderId), p=o.production, price=p.pricing;
+    if(h.staff||p.bill||!canWork(o)) return;
+    const el=customForm('Edit selling price',`<div class="span-2 price-editor">
+      <div class="price-reference"><span>Calculated price per piece</span><strong>${p.final?rateText(price.calculated_rate):'—'}</strong></div>
+      ${field('rate','Selling price per piece (₹)','number',price.manual_rate??'',
+        'min="0.01" max="999999999999.99" step="0.01" inputmode="decimal" placeholder="Use calculated price"')}
+      <button type="button" class="text-link" data-reset-price>Use calculated price</button>
+      <div class="price-reference" aria-live="polite"><span id="price-mode"></span><strong id="price-preview"></strong></div>
+      <p class="record-by">One price for all products. Commission stays unchanged.</p>
+    </div>`,'costing.price', f=>({order:o.id,rate:f.elements.rate.value||null}));
+    const input=el.elements.rate;
+    function preview(){
+      const manual=input.value!=='';
+      let total=price.calculated_total;
+      if(manual && input.validity.valid){
+        const paise=BigInt(Math.round(Number(input.value)*100))*BigInt(p.final);
+        total=String(paise/100n)+'.'+String(paise%100n).padStart(2,'0');
+      }
+      el.querySelector('#price-mode').textContent=(manual?'Manual':'Calculated')+' · '+p.final+' pieces';
+      el.querySelector('#price-preview').textContent=input.validity.valid?money(total):'—';
+    }
+    input.addEventListener('input',preview);
+    el.querySelector('[data-reset-price]').addEventListener('click',()=>{input.value='';preview();input.focus();});
+    preview();
+    input.focus();
+    input.select();
+  }
+
   function costingForm(orderId){
     const o=order(orderId),p=o.production;if(p.bill){notify('Reverse the bill before changing prices.');return;}
     const legacy=p.costing_extras===null&&p.books.some(b=>b.extras.length||b.commissions.length);
@@ -179,7 +223,7 @@ window.createFlymenProduction = function(h) {
   function reason(title,action,id){formModal(title,action,field('reason','Reason','textarea','','required maxlength="240" rows="3"'),{id});}
   const actions={
     'add-stage-expense':t=>{location.hash='orders/'+t.dataset.order+'/expense/'+t.dataset.id;}, 'adjust-quantity':t=>quantityForm(t.dataset.order,t.dataset.id),
-    'edit-costing':t=>costingForm(t.dataset.order,t.dataset.id), 'apply-bill':t=>applyBill(t.dataset.order),
+    'edit-price':t=>priceForm(t.dataset.order), 'edit-costing':t=>costingForm(t.dataset.order,t.dataset.id), 'apply-bill':t=>applyBill(t.dataset.order),
     'reverse-stage-expense':t=>reason('Reverse payment','stage_expense.void',t.dataset.id),
     'reverse-quantity':t=>reason('Reverse quantity change','quantity.void',t.dataset.id),
     'reverse-bill':t=>reason('Reverse bill','bill.void',t.dataset.id),
