@@ -1,7 +1,7 @@
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
-from django.template.loader import render_to_string
 from django.utils import timezone
+from .reports import render_report
 from .access import employee_for
 from .models import Staff
 
@@ -30,12 +30,7 @@ def export_rows(user, params):
 
 
 def render_staff_pdf(rows):
-    from pathlib import Path
-    import base64
-    from weasyprint import HTML
-    from weasyprint.urls import URLFetcher
-    brand = Path(__file__).resolve().parent / 'static' / 'studio' / 'brand'
-    wordmark = 'data:image/png;base64,' + base64.b64encode((brand / 'wordmark.png').read_bytes()).decode('ascii')
-    html = render_to_string('studio/staff_pdf.html', {'rows': rows, 'wordmark': wordmark,
-        'generated': timezone.localtime().strftime('%d %b %Y, %I:%M %p IST')})
-    return HTML(string=html, url_fetcher=URLFetcher(allowed_protocols={'data'}, allow_redirects=False)).write_pdf()
+    return render_report('studio/staff_pdf.html', {
+        'rows': rows,
+        'generated': timezone.localtime().strftime('%d %b %Y, %I:%M %p IST'),
+    })

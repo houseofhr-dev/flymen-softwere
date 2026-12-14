@@ -1,0 +1,281 @@
+/* Shared dimensions for the owner and staff workspaces. */
+:root {
+  --panel-pad: 1.25rem;
+  --panel-gap: 1.15rem;
+  --panel-radius: .65rem;
+}
+#main { font-variant-numeric: tabular-nums; }
+.page-heading { gap: 1rem; margin-bottom: 1.2rem; }
+.page-heading h1 { font-size: 1.52rem; line-height: 1.25; letter-spacing: -.04em; overflow-wrap: anywhere; }
+.heading-actions { flex-wrap: wrap; gap: .45rem; }
+.page-heading > *, .heading-actions > *, .panel-head > * { min-width: 0; }
+.button { min-height: 2.15rem; padding: .48rem .78rem; font-size: .75rem; gap: .36rem; border-radius: .42rem; }
+.button i { width: 1rem; height: 1rem; }
+.button:not(.primary):hover { color: var(--accent-ink); border-color: var(--accent-border); background: var(--accent-soft); }
+.button[data-action^="trash-"], .button[data-action="empty-bin"], .button[data-action="clear-activity"] { color: var(--danger); }
+.button[data-action^="trash-"]:hover { color: var(--danger); background: var(--danger-soft); }
+.export-actions { display: inline-flex; align-items: stretch; }
+.export-actions .button:first-child { border-radius: .42rem 0 0 .42rem; }
+.export-actions .button:last-child { border-radius: 0 .42rem .42rem 0; margin-left: -1px; }
+.export-actions .button:is(:hover,:focus-visible) { position: relative; }
+.text-link { font-size: .75rem; }
+.panel, .staff-card, .settings-section, dialog, .auth-form-wrap { border-radius: var(--panel-radius); }
+.panel-head, .daybook-balances .panel-head, .settings-section > .section-title, .calendar-header {
+  background: transparent;
+  padding: 1rem var(--panel-pad);
+  gap: .7rem;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+.panel-head h2, .section-title h2, .calendar-header h2, .staff-card h2, .account-contact h2 {
+  font-size: .94rem;
+  font-weight: 550;
+  line-height: 1.35;
+  letter-spacing: -.02em;
+}
+.panel-head h2 small { color: var(--muted); font-weight: 400; margin-left: .36rem; }
+.panel-body { padding: .5rem var(--panel-pad) 1rem; }
+.table-wrap thead th, .order-list-head, .account-list-head, .calendar-days {
+  font-size: .67rem;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--muted);
+  background: var(--soft);
+  padding-block: .75rem;
+}
+.table-wrap td { padding-block: 1rem; font-size: .78rem; }
+.table-wrap td:first-child, .table-wrap th:first-child { padding-left: var(--panel-pad); }
+.table-wrap td:last-child, .table-wrap th:last-child { padding-right: var(--panel-pad); }
+.table-footer { padding: .9rem var(--panel-pad); font-size: .7rem; }
+.table-wrap tbody tr:has(a,button):hover, .order-list-row:hover, .account-list-row:hover { background: var(--accent-soft); }
+.toolbar, .staff-search, .table-footer { gap: .65rem; }
+.search-box i { top: 50%; transform: translateY(-50%); }
+.toolbar :is(select,input), .month-picker, .field :is(input:not([type=checkbox],[type=radio],[type=color]),select), .daybook-filter-grid :is(input,select) {
+  min-height: 2.3rem;
+  font-size: .76rem;
+  border-radius: .42rem;
+}
+.field > label, .daybook-filter-grid label { font-size: .72rem; }
+.dialog-header { padding: 1rem var(--panel-pad); }
+.dialog-body { padding: var(--panel-pad); }
+.dialog-header h2 { font-size: 1.1rem; letter-spacing: -.025em; }
+.auth-form-wrap {
+  border: 1px solid var(--line);
+  max-width: 23rem;
+  padding: 2.15rem;
+  background: var(--white);
+}
+.auth-form-wrap h1 { font-size: 1.25rem; letter-spacing: -.03em; }
+.auth-form .button { min-height: 2.55rem; }
+
+/* Dashboard and account summaries */
+.stats, .dashboard-grid, .account-overview {
+  gap: var(--panel-gap);
+  margin-bottom: var(--panel-gap);
+}
+.stats { padding: 0; border: 0; }
+.stats .stat, .daybook-totals > div {
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  padding: 1.1rem var(--panel-pad);
+  background: var(--white);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.stat-label, .daybook-totals small { font-size: .75rem; }
+.stat-label i, .account-icon, .staff-avatar, .account-letter {
+  display: inline-grid;
+  place-items: center;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-radius: .45rem;
+  border: 1px solid var(--accent-border);
+}
+.stat-label i { width: 1.85rem; height: 1.85rem; flex: none; }
+.stat-label i svg { width: 1rem; height: 1rem; }
+.stat-value { font-size: 1.48rem; margin: .5rem 0 .15rem; letter-spacing: -.035em; }
+.stat-note, .chart-note, .secondary { font-size: .69rem; }
+.key-line { border-color: var(--success); }
+.key-line.grey { border-color: var(--danger); }
+.upcoming-orders, .salary-note { margin-top: var(--panel-gap); }
+#main[data-view="dashboard"] > .panel + .panel { margin-top: var(--panel-gap); }
+.balance-row { padding-block: .9rem; }
+.balance-info { min-width: 0; overflow-wrap: anywhere; }
+.balance-positive, .daybook-totals > div:first-child strong { color: var(--success); }
+.balance-negative, .daybook-totals > div:nth-child(2) strong { color: var(--danger); }
+
+/* Account directory and statement */
+.account-directory .register-search .search-select { width: 10rem; }
+.account-directory .register-search .search-box { width: 15rem; }
+.account-directory .register-search select { width: 10.25rem; }
+.account-list-head { border-top: 1px solid var(--line); border-radius: 0; }
+.account-list-head .numeric { padding-right: 1.55rem; }
+.account-list-row { padding: 1.05rem var(--panel-pad); font-size: .8rem; }
+.account-list-identity > span:last-child { min-width: 0; }
+.account-list-identity small:empty, .compact-type { display: none; }
+.account-list-identity small, .account-list-contact, .account-list-type { font-size: .73rem; }
+.account-letter { width: 2.6rem; height: 2.6rem; font-weight: 550; }
+.account-list-balance { min-width: 0; }
+.account-overview .panel { padding: var(--panel-pad); }
+.account-overview .detail-stats { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; padding: 0; }
+.account-overview .detail-stats strong { display: block; font-size: 1.3rem; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.account-overview .detail-stats small, .account-overview .detail-note { font-size: .76rem; }
+.account-overview .detail-note { margin: .65rem 0; line-height: 1.55; }
+.account-balances .profile-details > div:last-child { padding-bottom: 0; border: none; }
+.account-contact { display: flex; flex-direction: column; }
+.account-audit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding-top: .85rem;
+}
+.account-audit .record-by { margin: 0; overflow-wrap: anywhere; }
+.account-audit .button { flex: none; }
+.account-statement .panel-head { flex-wrap: wrap; }
+.account-book-note { padding: 1rem var(--panel-pad); font-size: .71rem; }
+.account-statement .toolbar { justify-content: flex-start; margin: 0; border-bottom: 1px solid var(--line); }
+.account-statement .search-box { margin-right: auto; }
+.account-statement input[type=date] { width: 10rem; }
+.ledger-particulars { white-space: normal; overflow-wrap: anywhere; }
+.ledger-particulars > span { font-size: .7rem; color: var(--muted); }
+.ledger-particulars > div { margin-top: .32rem; }
+.account-ledger td:last-child { font-weight: 550; }
+
+/* Daybook, calendars and people */
+.daybook-layout, .daybook-totals, .calendar-layout, .cards, .owner-settings, .staff-profile-layout { gap: var(--panel-gap); }
+.daybook-filters, .editor-panel, .transaction-detail, .profile-card { padding: var(--panel-pad); }
+.daybook-filter-grid :is(input,select) { height: auto; }
+.daybook-filter-footer small { font-size: .7rem; }
+.daybook-totals { padding: var(--panel-gap) 0; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.daybook-totals strong { font-size: 1.2rem; letter-spacing: -.03em; }
+.daybook-row-meta { font-size: .68rem; flex-wrap: wrap; gap: .4rem .7rem; }
+.daybook-row :is(p,small), .daybook-date th { font-size: .73rem; }
+.daybook-row strong { font-size: .81rem; overflow-wrap: anywhere; }
+.daybook-date th { background: var(--soft); color: var(--muted); letter-spacing: normal; text-transform: none; }
+.calendar-header { flex-wrap: wrap; }
+.calendar-days { padding-block: 0; }
+.calendar-days div { border-top: none; }
+.calendar-cell:not(.outside):hover { background: var(--accent-soft); }
+.noticeboard, .staff-recycle { margin-top: var(--panel-gap); }
+.noticeboard .panel-head { align-items: center; }
+.notice-grid { padding: var(--panel-pad); gap: var(--panel-gap); }
+.notice-card { border-radius: .5rem; padding: 1rem; }
+.event-row { padding-block: .95rem; }
+.staff-search { font-size: .72rem; margin-bottom: var(--panel-gap); }
+.staff-card { padding: var(--panel-pad); background: var(--white); }
+.staff-top { gap: .85rem; margin-bottom: 0; }
+.staff-identity { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.staff-identity p { margin: .22rem 0 0; color: var(--muted); font-size: .73rem; }
+.staff-avatar { width: 2.7rem; height: 2.7rem; flex: none; }
+.staff-data { margin-top: 1rem; padding-top: 1rem; overflow-wrap: anywhere; }
+.staff-actions { border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 1rem; flex-wrap: wrap; gap: .55rem; }
+.owner-settings .settings-section, .staff-profile-layout .settings-section {
+  padding: var(--panel-pad);
+  margin-bottom: var(--panel-gap);
+  background: var(--white);
+}
+.settings-section > .section-title { margin: calc(-1 * var(--panel-pad)) calc(-1 * var(--panel-pad)) 1rem; }
+.section-title + .preference-row, .section-title + .owner-list .owner-row:first-child { border-top: 0; padding-top: 0; }
+.settings-section .owner-row, .activity-item, .bin-item, .profile-details > div { padding-block: .95rem; }
+.profile-heading { gap: .85rem; }
+.profile-heading h2 { font-size: 1.03rem; letter-spacing: -.02em; }
+
+@media (min-width: 1300px) {
+  .daybook-filter-grid { grid-template-columns: repeat(5,minmax(0,1fr)); }
+}
+@media (max-width: 1100px) {
+  .account-directory .register-search { width: 100%; }
+  .account-directory .register-search .search-box { flex: 1; }
+}
+@media (max-width: 700px) {
+  :root { --panel-pad: 1rem; --panel-gap: .85rem; }
+  .page-heading { gap: .85rem; }
+  .heading-actions { justify-content: flex-start; }
+  .page-heading .button, .export-actions .button { min-height: 2.4rem; }
+  .stats .stat, .daybook-totals > div { padding: .9rem; }
+  .stat-value { font-size: 1.25rem; }
+  .stat-label { gap: .25rem; font-size: .71rem; }
+  .stat-label i { width: 1.55rem; height: 1.55rem; }
+  .account-directory .register-search { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .account-directory .register-search .search-box { grid-column: 1/-1; width: 100%; }
+  .account-directory .register-search :is(.search-select,select) { width: 100%; min-width: 0; }
+  .account-list-row { grid-template-columns: minmax(0,1fr) minmax(0,auto); }
+  .compact-type { display: inline; }
+  .account-letter { width: 2.1rem; height: 2.1rem; }
+  .account-list-balance { max-width: 9.5rem; }
+  .account-statement .toolbar { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .account-statement .toolbar .search-box { grid-column: 1/-1; width: 100%; }
+  .account-statement input[type=date] { min-width: 0; width: 100%; }
+  .account-ledger table { min-width: 0; }
+  .account-ledger tr td:first-child, .account-ledger tr td:last-child { padding-inline: 0; }
+  .account-ledger td[colspan] { grid-column: 1/-1; }
+  .daybook-totals { gap: .5rem; }
+  .daybook-totals > div { padding: .85rem .6rem; }
+  .daybook-totals strong { font-size: .95rem; }
+  .daybook-totals small { font-size: .69rem; }
+  .daybook-table, .daybook-table :is(thead,tbody), .daybook-date, .daybook-date th { display: block; min-width: 0; }
+  .daybook-table thead tr {
+    display: flex;
+    align-items: center;
+    gap: .8rem;
+    background: var(--soft);
+    border-bottom: 1px solid var(--line);
+    padding: .75rem var(--panel-pad);
+  }
+  .daybook-table thead tr th { border: 0; padding: 0; }
+  .daybook-table thead tr th:first-child { display: flex; align-items: center; width: 1.25rem; }
+  .daybook-table thead input { margin: 0; }
+  .daybook-date th { box-sizing: border-box; width: 100%; }
+  .daybook-table thead .numeric, .daybook-row .no-value { display: none; }
+  .daybook-row {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0,1fr);
+    gap: .5rem .8rem;
+    padding: 1rem var(--panel-pad);
+    border-bottom: 1px solid var(--line);
+  }
+  .daybook-table :is(.daybook-row td, .daybook-row td:first-child, .daybook-row td:last-child) {
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .daybook-row .numeric { grid-column: 2; text-align: left; font-weight: 550; }
+  .daybook-row .numeric::before { content: attr(data-label); font-size: .67rem; color: var(--muted); margin-right: .45rem; }
+  .daybook-row input { margin: 0; }
+  .recent-payments table, .staff-payments table { min-width: 0; }
+  :is(.recent-payments,.staff-payments) :is(table,tbody) { display: block; }
+  :is(.recent-payments,.staff-payments) thead { display: none; }
+  :is(.recent-payments,.staff-payments) tr {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(0,auto);
+    padding: 1rem var(--panel-pad);
+    gap: .45rem;
+    border-bottom: 1px solid var(--line);
+  }
+  :is(.recent-payments,.staff-payments) tr td {
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: .74rem;
+  }
+  :is(.recent-payments,.staff-payments) tr td:is(:first-child,:last-child) { padding-inline: 0; }
+  :is(.recent-payments,.staff-payments) td.numeric { grid-area: 1 / 2; }
+  :is(.recent-payments,.staff-payments) td:nth-child(2) { grid-area: 2 / 1; color: var(--muted); }
+  .recent-payments td:nth-child(3) { grid-area: 3 / 1; }
+  .recent-payments td:nth-last-child(3), .staff-payments td:nth-child(3) { grid-area: 2 / 2; text-align: right; }
+  .recent-payments td:last-child { text-align: right; }
+  .noticeboard .heading-actions { width: auto; }
+  .auth-form-wrap { padding: 1.55rem; }
+}
+@media (max-width: 420px) {
+  .button, .account-statement .button { font-size: .72rem; padding-inline: .62rem; }
+  .account-statement .panel-head { gap: .42rem; }
+  .heading-actions { gap: .4rem; }
+  .account-overview .detail-stats strong { font-size: 1.1rem; }
+}

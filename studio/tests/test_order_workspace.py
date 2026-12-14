@@ -1,3 +1,4 @@
+import csv
 import io
 import json
 import tempfile
@@ -144,6 +145,56 @@ class OrderWorkspaceTests(TestCase):
             self.assertEqual(self.post('order_file.delete',{'id':item.pk}).status_code,200)
         self.assertFalse(path.exists());self.assertFalse(OrderFile.objects.exists())
         self.assertTrue(RecordChange.objects.filter(kind='order',record_id=order.pk,action='file.delete').exists())
+
+    def test_account_directory_pdf_and_csv_have_matching_filtered_rows(self):
+        Account.objects.create(name='West', kind='customer', opening_balance=40)
+        Account.objects.create(name='North', kind='customer', opening_balance=90)
+        Account.objects.create(name='South', kind='customer', opening_balance=-30)
+        Account.objects.create(name='East', kind='supplier', opening_balance=50)
+        params = {'account_type': 'kind:customer', 'balance': 'positive', 'sort': 'balance-desc'}
+        response = self.client.get('/export/accounts/', params)
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        self.assertIn('flymen-accounts.pdf', response['Content-Disposition'])
+        text = PdfReader(io.BytesIO(response.content)).pages[0].extract_text()
+        self.assertIn('ACCOUNT DIRECTORY', text)
+        self.assertIn('Above zero', text)
+        self.assertLess(text.index('North'), text.index('West'))
+        self.assertNotIn('South', text)
+        self.assertNotIn('East', text)
+        response = self.client.get('/export/accounts/', {**params, 'format': 'csv'})
+        rows = list(csv.DictReader(io.StringIO(response.content.decode('utf-8-sig'))))
+        self.assertEqual([r['Account'] for r in rows], ['North', 'West'])
+
+    def test_statement_prints_each_page_and_preserves_filtered_running_balance(self):
+        for number in range(40):
+            Transaction.objects.create(
+                kind='receipt', date='2026-10-31' if not number else '2026-11-01',
+                from_account=self.customer, to_account=self.bank, amount=10,
+                category=f'Cotton{number:02d}' if number != 1 else 'Printing',
+            )
+        params = {'id': self.bank.pk, 'q': 'cotton', 'from': '2026-11-01', 'to': '2026-11-01'}
+        response = self.client.get('/export/accounts/', params)
+        self.assertIn(f'flymen-account-{self.bank.pk}.pdf', response['Content-Disposition'])
+        self.assertEqual(response['Cache-Control'], 'private, no-store')
+        pages = PdfReader(io.BytesIO(response.content)).pages
+        self.assertGreater(len(pages), 1)
+        texts = [page.extract_text() for page in pages]
+        for page_text in texts:
+            self.assertIn('ACCOUNT STATEMENT', page_text)
+        text = '\n'.join(texts)
+        self.assertNotIn('Cotton00', text)
+        self.assertNotIn('Printing', text)
+        self.assertIn('Cotton02', texts[0])
+        self.assertIn('Cotton39', texts[-1])
+        response = self.client.get('/export/accounts/', {**params, 'format': 'csv'})
+        rows = list(csv.DictReader(io.StringIO(response.content.decode('utf-8-sig'))))
+        self.assertEqual(len(rows), 38)
+        self.assertEqual(rows[0]['Running balance'], '30.00')
+        self.assertEqual(rows[-1]['Running balance'], '400.00')
+        self.client.force_login(self.worker)
+        for extension in ['pdf', 'csv']:
+            response = self.client.get('/export/accounts/', {**params, 'format': extension})
+            self.assertEqual(response.status_code, 403)
 
     def test_account_exports_follow_list_and_detail_filters(self):
         self.customer.phone='+919876543210';self.customer.address='12 Factory Road';self.customer.opening_balance=100;self.customer.opening_description='Earlier balance';self.customer.save()

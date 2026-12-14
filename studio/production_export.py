@@ -1,23 +1,18 @@
 import base64
 import csv
-from pathlib import Path
-from django.conf import settings
+from decimal import Decimal
 from django.http import HttpResponse, JsonResponse
-from django.template.loader import render_to_string
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.views.decorators.http import require_GET
-from weasyprint import HTML
 from .models import Order, OrderBill, FabricPhoto
 from .production import checked_order, details, active_bill
 from .views import api_auth, safe_csv
 from .access import owners_only
+from .reports import render_report
 
 
 def pdf(template, context, filename):
-    logo = Path(settings.BASE_DIR / 'studio/static/studio/brand/wordmark.png').read_bytes()
-    context['wordmark'] = 'data:image/png;base64,' + base64.b64encode(logo).decode()
-    from weasyprint.urls import URLFetcher
-    output = HTML(string=render_to_string(template, context), url_fetcher=URLFetcher(allowed_protocols={'data'}, allow_redirects=False)).write_pdf()
+    output = render_report(template, context)
     response = HttpResponse(output, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
     response['Cache-Control'] = 'private, no-store'
@@ -59,7 +54,12 @@ def cutting(request, order_id):
             for color in book['colors']:
                 for photo in color['photos']:
                     photo['data'] = images[photo['id']]
-        return pdf('studio/cutting_pdf.html', {'order': order, 'books': books, 'sizes': sizes, 'large': len(sizes) > 12}, f'flymen-cutting-{order.pk}.pdf')
+        totals = {key: sum(b[key] for b in books) for key in ('expected', 'change', 'final')}
+        totals['weight'] = sum(Decimal(b['total_weight']) for b in books)
+        totals['sizes'] = [sum(column) for column in zip(*(b['values'] for b in books))]
+        return pdf('studio/cutting_pdf.html', {
+            'order': order, 'books': books, 'sizes': sizes, 'totals': totals, 'large': len(sizes) > 12,
+        }, f'flymen-cutting-{order.pk}.pdf')
     except Order.DoesNotExist:
         return JsonResponse({'error': 'Order unavailable.'}, status=404)
     except PermissionDenied as error:

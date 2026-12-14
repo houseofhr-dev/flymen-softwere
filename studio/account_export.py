@@ -1,12 +1,13 @@
 from decimal import Decimal
 from django.core.exceptions import ValidationError
-from django.template.loader import render_to_string
 from django.utils import timezone
+from .reports import render_report
 from .services import snapshot
 
 
 def export_data(user, params):
-    accounts = snapshot(user=user)['accounts']
+    state = snapshot(user=user)
+    accounts = state['accounts']
     detail = bool(params.get('id'))
     term = params.get('q', '').strip().lower()
     if detail:
@@ -40,16 +41,12 @@ def export_data(user, params):
     for account in accounts:
         account['full_address'] = ', '.join(str(account[k]) for k in ('address', 'locality', 'district', 'state', 'pin_code') if account[k])
     return {'rows': accounts, 'detail': detail, 'title': accounts[0]['name'] if detail else 'Accounts',
+            'query': params.get('q', '').strip(),
+            'type_name': next((t['name'] for t in state['account_types'] if t['id'] == params.get('account_type')), ''),
+            'balance_filter': {'positive': 'Above zero', 'negative': 'Below zero', 'zero': 'Zero balance'}.get(params.get('balance'), ''),
             'from_date': params.get('from', ''), 'to_date': params.get('to', ''),
             'generated': timezone.localtime().strftime('%d %b %Y, %I:%M %p IST')}
 
 
 def render_pdf(context):
-    from pathlib import Path
-    import base64
-    from weasyprint import HTML
-    from weasyprint.urls import URLFetcher
-    brand = Path(__file__).resolve().parent / 'static' / 'studio' / 'brand' / 'wordmark.png'
-    context = {**context, 'wordmark': 'data:image/png;base64,' + base64.b64encode(brand.read_bytes()).decode('ascii')}
-    return HTML(string=render_to_string('studio/account_pdf.html', context),
-                url_fetcher=URLFetcher(allowed_protocols={'data'}, allow_redirects=False)).write_pdf()
+    return render_report('studio/account_pdf.html', context)

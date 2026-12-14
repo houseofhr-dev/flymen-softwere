@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="author" content="Flymen Clothing">
+  <title>Flymen Clothing · {% block title %}{% endblock %}</title>
+  <style>
+    @page {
+      size: {% block paper %}A4 portrait{% endblock %};
+      margin: 10mm 10mm 14mm;
+      border: .7pt solid #232320;
+      padding: 13mm 0 0;
+      background: #fcfbf7;
+      font: 7pt "DejaVu Sans Mono", Menlo, monospace;
+      @bottom-left { content: "FLYMEN CLOTHING"; letter-spacing: 1pt; }
+      @bottom-right { content: counter(page) "  /  " counter(pages); }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 8.2pt/1.45 "DejaVu Sans Mono", Menlo, monospace;
+      color: #191916;
+      overflow-wrap: anywhere;
+    }
+    h1, h2, p { margin: 0; }
+    h1, h2 { font-family: "DejaVu Sans", "Helvetica Neue", sans-serif; line-height: 1.2; }
+    h1 { font-size: 20pt; letter-spacing: -.8pt; }
+    h2 { font-size: 12pt; letter-spacing: -.25pt; }
+    .masthead, .heading, .totals { display: flex; align-items: center; justify-content: space-between; }
+    .masthead {
+      position: fixed;
+      left: 0; right: 0; top: -13mm; height: 13mm;
+      padding: 0 5mm;
+      border-bottom: .7pt solid;
+      text-transform: uppercase;
+      font-weight: bold;
+      letter-spacing: .55pt;
+    }
+    .wordmark { position: relative; overflow: hidden; width: 32mm; height: 6mm; }
+    .wordmark img { position: absolute; width: 39mm; left: -3.6mm; top: -4.5mm; }
+    .mark { display: inline-block; width: 2.6mm; height: 2.6mm; border: .7pt solid; border-radius: 50%; margin-left: 2mm; }
+    .mark + .mark { background: currentColor; margin-left: .9mm; }
+    .heading { padding: 8mm 5mm; gap: 6mm; break-after: avoid; }
+    .heading > :first-child { flex: 1; min-width: 0; }
+    .heading > :last-child:not(:only-child) { text-align: right; flex: 0 0 38%; }
+    .subtitle, small, .meta, .sub { color: #565651; font-size: 7.4pt; }
+    .sub, .context, h1 + p, h2 + p { margin-top: 1mm; }
+    td small { display: block; }
+    .note, .empty { padding: 4mm 5mm; }
+    .note { font-size: 7.4pt; }
+    .totals { align-items: stretch; border-top: .7pt solid; break-inside: avoid; }
+    .totals > div { flex: 1; padding: 4mm 5mm; min-width: 0; }
+    .totals > div + div { border-left: .5pt solid; }
+    .totals strong { display: block; font-size: 11pt; margin-top: 1mm; }
+    table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+    thead { display: table-header-group; }
+    tr { break-inside: avoid; }
+    th, td { padding: 2.8mm 2.5mm; vertical-align: top; text-align: left; border-bottom: .5pt solid #585853; }
+    th:first-child, td:first-child { padding-left: 5mm; }
+    th:last-child, td:last-child { padding-right: 5mm; }
+    th, .label, .totals small {
+      font-size: 7.4pt;
+      font-weight: bold;
+      letter-spacing: .35pt;
+      text-transform: uppercase;
+    }
+    thead th, .sum td { border-block: .7pt solid; background: #efeee8; }
+    .sum td { font-weight: bold; }
+    .numeric { text-align: right; }
+    .reversed { color: #666660; text-decoration: line-through; }
+    .multiline { white-space: pre-wrap; }
+    {% block styles %}{% endblock %}
+  </style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wordmark"><img src="{{ wordmark }}" alt="Flymen"></div>
+    <div>{% block label %}{% endblock %}<i class="mark"></i><i class="mark"></i></div>
+  </header>
+  {% block content %}{% endblock %}
+</body>
+</html>

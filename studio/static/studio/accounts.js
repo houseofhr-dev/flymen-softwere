@@ -12,9 +12,59 @@ window.createFlymenAccounts = function(h){
  dialog.addEventListener('close',disposeForm);
  dialog.addEventListener('cancel',event=>{if(typesOpen&&categoryDraft){event.preventDefault();backToAccount();}});
  const address=a=>[a.address,a.locality,a.district,a.state,a.pin_code].filter(Boolean).join(', ');
- const exportLinks=(id=null)=>{const f=h.filters(),params=new URLSearchParams();if(id){params.set('id',id);for(const key of ['from','to'])if(f[key])params.set(key,f[key]);}else for(const key of ['account_type','balance','sort'])if(f[key])params.set(key,f[key]);if(f.search)params.set('q',f.search);return `<a class="button" href="/export/accounts/?${esc(params.toString())}">${icon('download')}PDF</a><a class="button" href="/export/accounts/?${esc(params.toString())}&format=csv">CSV</a>`;};
- function list(){const state=h.state(),f=h.filters();let rows=state.accounts.filter(a=>!a.archived&&(!f.account_type||a.type_key===f.account_type)&&matches(a,['name','phone','email','type_name','pin_code','address','locality','district','state'])&&(!f.balance||(f.balance==='positive'?Number(a.balance)>0:f.balance==='negative'?Number(a.balance)<0:Number(a.balance)===0)));rows.sort((a,b)=>f.sort==='balance-desc'?Number(b.balance)-Number(a.balance):f.sort==='balance-asc'?Number(a.balance)-Number(b.balance):f.sort==='name-desc'?b.name.localeCompare(a.name):a.name.localeCompare(b.name));
- return heading('Accounts','',exportLinks()+button('Types','manage-categories')+button('Add account','new-account','',true,'plus'))+`<div class="toolbar">${search('Search name, phone or address…')}<div class="toolbar-group">${combo('filter_account_type','Filter type',state.account_types.find(t=>t.id===f.account_type)?.name||'All types')}${filterSelect('balance',[['','All balances'],['positive','Above zero'],['negative','Below zero'],['zero','Zero']])}${filterSelect('sort',[['','Name A–Z'],['name-desc','Name Z–A'],['balance-desc','Balance high–low'],['balance-asc','Balance low–high']])}</div></div><section class="panel account-directory"><div class="account-list-head"><span>Account</span><span>Type</span><span>Contact</span><span class="numeric">Balance</span></div>${rows.length?rows.map(a=>`<a class="account-list-row" href="#accounts/${a.id}" aria-label="Open ${esc(a.name)}"><span class="account-list-identity"><span class="account-letter" aria-hidden="true">${esc(a.name.trim().charAt(0).toUpperCase())}</span><span><strong>${esc(a.name)}</strong><small>${esc([a.type_name,a.locality].filter(Boolean).join(' · '))}</small></span></span><span class="account-list-type">${esc(a.type_name)}</span><span class="account-list-contact">${esc(a.phone||a.email||'—')}</span><span class="account-list-balance"><strong>${money(a.balance)}</strong>${icon('chevron')}</span></a>`).join(''):'<p class="quiet-empty account-book-note">No matching accounts.</p>'}<div class="table-footer"><span>${rows.length} accounts</span></div></section>`;
+ function exportLinks(id=null){
+   const f=h.filters(), params=new URLSearchParams();
+   if(id)params.set('id',id);
+   for(const key of id?['from','to']:['account_type','balance','sort']){
+     if(f[key])params.set(key,f[key]);
+   }
+   if(f.search)params.set('q',f.search);
+   const pdf=params.toString();
+   params.set('format','csv');
+   return `<div class="export-actions" role="group" aria-label="Export ${id?'account statement':'account list'}">
+     <a class="button" download href="/export/accounts/${pdf?'?'+esc(pdf):''}">${icon('download')}Export PDF</a>
+     <a class="button" download href="/export/accounts/?${esc(params.toString())}" aria-label="Export CSV">CSV</a>
+   </div>`;
+ }
+ const balanceGroup=value=>Number(value)>0?'positive':Number(value)<0?'negative':'zero';
+ function accountRow(a){
+   const place=[a.locality,a.district].filter(Boolean).join(', ');
+   return `<a class="account-list-row" href="#accounts/${a.id}" aria-label="Open ${esc(a.name)}">
+     <span class="account-list-identity">
+       <span class="account-letter" aria-hidden="true">${esc(a.name.trim().charAt(0).toUpperCase())}</span>
+       <span><strong>${esc(a.name)}</strong><small><span class="compact-type">${esc(a.type_name)}${place?' · ':''}</span>${esc(place)}</small></span>
+     </span>
+     <span class="account-list-type">${esc(a.type_name)}</span>
+     <span class="account-list-contact">${esc(a.phone||a.email||'—')}</span>
+     <span class="account-list-balance"><strong class="balance-${balanceGroup(a.balance)}">${money(a.balance)}</strong>${icon('chevron')}</span>
+   </a>`;
+ }
+ function list(){
+   const state=h.state(), f=h.filters();
+   const accounts=state.accounts.filter(a=>!a.archived&&(!f.account_type||a.type_key===f.account_type)&&
+     matches(a,['name','phone','email','type_name','pin_code','address','locality','district','state']));
+   const groups=[['','All'],['positive','Above zero'],['negative','Below zero'],['zero','Zero']];
+   const inGroup=key=>accounts.filter(a=>!key||balanceGroup(a.balance)===key);
+   const rows=inGroup(f.balance);
+   rows.sort((a,b)=>f.sort==='balance-desc'?Number(b.balance)-Number(a.balance):
+     f.sort==='balance-asc'?Number(a.balance)-Number(b.balance):
+     f.sort==='name-desc'?b.name.localeCompare(a.name):a.name.localeCompare(b.name));
+   return heading('Accounts','',exportLinks()+button('Types','manage-categories')+button('Add account','new-account','',true,'plus'))+
+     `<section class="panel account-directory">
+       <div class="register-tools">
+         <div class="order-groups" role="group" aria-label="Filter balance">
+           ${groups.map(([key,label])=>`<button type="button" data-action="account-balance" data-balance="${key}" aria-pressed="${(f.balance||'')===key}">${label}<span>${inGroup(key).length}</span></button>`).join('')}
+         </div>
+         <div class="register-search">
+           ${search('Search name, phone or address…')}
+           ${combo('filter_account_type','Filter type',state.account_types.find(t=>t.id===f.account_type)?.name||'All types')}
+           ${filterSelect('sort',[['','Name A–Z'],['name-desc','Name Z–A'],['balance-desc','Balance high–low'],['balance-asc','Balance low–high']])}
+         </div>
+       </div>
+       <div class="account-list-head"><span>Account</span><span>Type</span><span>Contact</span><span class="numeric">Balance</span></div>
+       ${rows.map(accountRow).join('')||'<p class="quiet-empty account-book-note">No matching accounts.</p>'}
+       <div class="table-footer"><span>${rows.length} account${rows.length===1?'':'s'}</span><span>INR</span></div>
+     </section>`;
  }
  function form(id,draft=null){
    disposeForm();typesOpen=false;
@@ -62,10 +112,58 @@ window.createFlymenAccounts = function(h){
  function backToAccount(){typesOpen=false;if(categoryDraft){const draft=categoryDraft;categoryDraft=null;form(draft.id,draft);}else dialog.close();}
  function deleteCategory(id){const item=h.state().categories.find(c=>c.id===Number(id));modal('Delete type?',`<p class="confirmation-copy">Remove ${esc(item.name)}? Its accounts keep their balances and return to their default type.</p><p class="form-error hidden" role="alert"></p><div class="form-actions">${button('Cancel','cancel-category-delete')}<button class="button primary" id="confirm-type-delete">Delete type</button></div>`);const key=crypto.randomUUID();document.querySelector('#confirm-type-delete').addEventListener('click',async event=>{event.currentTarget.disabled=true;try{await save('category.delete',{id},key);if(categoryDraft?.account_type==='category:'+id){const original=h.state().accounts.find(a=>a.id===categoryDraft.id);categoryDraft.account_type=original?.type_key||'kind:other';}categoryEdit=null;categories();}catch(error){const message=document.querySelector('#dialog .form-error');message.textContent=error.message;message.classList.remove('hidden');document.querySelector('#confirm-type-delete').disabled=false;}});}
  function mount(){filterPicker?.destroy();const input=document.querySelector('#field-filter_account_type');if(input)filterPicker=window.FlymenCombobox(input,document.querySelector('#filter_account_type-options'),()=>[{id:'',label:'All types'},...typeOptions()],item=>{h.filters().account_type=item.id;h.render();});}
- function page(id){const a=h.state().accounts.find(a=>a.id===Number(id)),f=h.filters();if(!a)return heading('Account unavailable','',`<a class="button" href="#accounts">Accounts</a>`);const rows=a.ledger.filter(r=>(!f.from||r.date>=f.from)&&(!f.to||r.date<=f.to)&&matches(r,['description','actor','kind']));return heading(esc(a.name),'',`<a class="text-link" href="#accounts">Accounts</a>`+exportLinks(a.id)+button('Edit','edit-account',`data-id="${a.id}"`)+button('Add transaction','account-transaction',`data-id="${a.id}"`,true))+`<div class="account-overview"><section class="panel"><div class="detail-stats"><div><small>Current balance</small><strong>${money(a.balance)}</strong></div><div><small>Opening balance</small><strong>${money(a.opening_balance)}</strong></div></div><p class="detail-note">${esc(a.opening_description||'')}</p><dl class="profile-details">${[['Type',a.type_name],['Phone',a.phone||'—'],['Email',a.email||'—']].map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></section><section class="panel"><h2>Address</h2><p class="detail-note staff-notes">${esc(address(a)||'No address added.')}</p>${a.notes?`<p class="detail-note">${esc(a.notes)}</p>`:''}<p class="record-by">Updated by ${esc(a.updated_by||'Earlier record')}</p><div class="profile-actions">${button('Move to bin','trash-account',`data-id="${a.id}"`)}</div></section></div><section class="panel"><div class="panel-head"><h2>Account daybook</h2></div><div class="toolbar account-book-note">${search('Search account entries…')}<input type="date" data-filter="from" value="${esc(f.from||'')}" aria-label="From date"><input type="date" data-filter="to" value="${esc(f.to||'')}" aria-label="To date"></div><div class="table-wrap account-ledger"><table><thead><tr><th>Date / particulars</th><th class="numeric">Receipt</th><th class="numeric">Payment</th><th class="numeric">Balance</th></tr></thead><tbody>${rows.map(r=>`<tr class="${r.void?'reversed':''}"><td class="ledger-particulars">${dateText(r.date,{year:'numeric'})}<div>${esc(r.description)}</div><div class="secondary">${esc(r.kind)}${r.cash?'':' · Non-cash'} · ${esc(r.actor||'Earlier record')}</div></td><td class="numeric" data-label="Receipt">${Number(r.receipt)?money(r.receipt):'—'}</td><td class="numeric" data-label="Payment">${Number(r.payment)?money(r.payment):'—'}</td><td class="numeric" data-label="Balance">${money(r.balance)}</td></tr>`).join('')||'<tr><td colspan="4">No entries.</td></tr>'}</tbody></table></div><p class="account-book-note">From ${esc(a.name)}’s point of view: receipts increase the balance; payments decrease it. Includes opening balances, corrections and order movements. Running balances include entries outside the filters.</p></section>`;}
+ function page(id){
+   const a=h.state().accounts.find(a=>a.id===Number(id)), f=h.filters();
+   if(!a)return heading('Account unavailable','',`<a class="button" href="#accounts">Accounts</a>`);
+   const rows=a.ledger.filter(r=>(!f.from||r.date>=f.from)&&(!f.to||r.date<=f.to)&&matches(r,['description','actor','kind']));
+   const dataId=`data-id="${a.id}"`;
+   return `<div class="order-path"><a href="#accounts">${icon('prev')}Accounts</a><span>${esc(a.type_name)}</span></div>`+
+     heading(esc(a.name),'',button('Edit','edit-account',dataId)+button('Add transaction','account-transaction',dataId,true,'plus'))+
+     `<div class="account-overview">
+       <section class="panel account-balances">
+         <div class="detail-stats">
+           <div><small>Current balance</small><strong class="balance-${balanceGroup(a.balance)}">${money(a.balance)}</strong></div>
+           <div><small>Opening balance</small><strong>${money(a.opening_balance)}</strong></div>
+         </div>
+         ${a.opening_description?`<p class="detail-note">${esc(a.opening_description)}</p>`:''}
+         <dl class="profile-details">
+           ${[['Phone',a.phone],['Email',a.email]].map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}
+         </dl>
+       </section>
+       <section class="panel account-contact">
+         <h2>Address</h2>
+         <p class="detail-note staff-notes">${esc(address(a)||'No address added.')}</p>
+         ${a.notes?`<p class="detail-note">${esc(a.notes)}</p>`:''}
+         <div class="account-audit"><span class="record-by">Updated by ${esc(a.updated_by||'Earlier record')}</span>${button('Move to bin','trash-account',dataId)}</div>
+       </section>
+     </div>
+     <section class="panel account-statement">
+       <div class="panel-head"><h2>Account daybook <small>${rows.length}</small></h2>${exportLinks(a.id)}</div>
+       <div class="toolbar account-book-note">
+         ${search('Search account entries…')}
+         <input type="date" data-filter="from" value="${esc(f.from||'')}" aria-label="From date">
+         <input type="date" data-filter="to" value="${esc(f.to||'')}" aria-label="To date">
+       </div>
+       <div class="table-wrap account-ledger">
+         <table>
+           <thead><tr><th>Date / particulars</th><th class="numeric">Receipt</th><th class="numeric">Payment</th><th class="numeric">Balance</th></tr></thead>
+           <tbody>${rows.map(r=>`<tr class="${r.void?'reversed':''}">
+             <td class="ledger-particulars"><span>${dateText(r.date,{year:'numeric'})}</span><div>${esc(r.description)}</div>
+               <div class="secondary">${esc(r.kind)}${r.cash?'':' · Non-cash'} · ${esc(r.actor||'Earlier record')}</div>
+             </td>
+             <td class="numeric" data-label="Receipt">${Number(r.receipt)?money(r.receipt):'—'}</td>
+             <td class="numeric" data-label="Payment">${Number(r.payment)?money(r.payment):'—'}</td>
+             <td class="numeric" data-label="Balance">${money(r.balance)}</td>
+           </tr>`).join('')||'<tr><td colspan="4">No entries.</td></tr>'}</tbody>
+         </table>
+       </div>
+       <p class="account-book-note">Receipts increase ${esc(a.name)}’s balance. Payments decrease it. Running balances include entries outside these filters.</p>
+     </section>`;
+ }
  const openingRows=()=>h.state().opening_entries.map(r=>({...r,id:'opening-'+r.id,entry_id:r.id,number:'OB-'+r.id,date:r.date,kind:r.before==='0.00'?'opening':'balance_change',category:r.description,from_name:r.account_name,to_name:'Non-cash',reference:'',non_cash:true,void:false,order_number:''}));
  function opening(id){const r=openingRows().find(r=>r.id===id);if(!r)return;modal('Opening balance',`<div class="detail-stats"><div><small>Change</small><strong>${money(r.amount)}</strong></div><div><small>Before</small><strong>${money(r.before)}</strong></div><div><small>After</small><strong>${money(r.after)}</strong></div></div><p class="detail-note">${esc(r.description)}</p><p class="record-by">${esc(r.actor)} · ${dateText(r.date,{year:'numeric'})} · Non-cash</p><div class="form-actions"><a class="button" href="#accounts/${r.account}">View account</a></div>`,r.account_name);}
  const actions={
+   'account-balance':t=>{h.filters().balance=t.dataset.balance;h.render();},
    'new-account':()=>{categoryDraft=null;form();},'edit-account':t=>{categoryDraft=null;form(t.dataset.id);},
    'view-account':t=>{location.hash='accounts/'+t.dataset.id;},'view-opening':t=>opening(t.dataset.id),'lookup-pin':lookupPin,
    'manage-categories':()=>{categoryDraft=null;categoryEdit=null;categories();},

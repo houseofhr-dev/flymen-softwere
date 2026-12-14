@@ -1,15 +1,13 @@
 """A compact Flymen month grid and a complete, paginated event register."""
-import base64
 import calendar
 from collections import defaultdict
 from datetime import date
-from pathlib import Path
 
-from django.template.loader import render_to_string
 from django.utils import timezone
 
 from .models import Event, Order
 from .production import order_status_label
+from .reports import render_report
 from .services import period
 
 
@@ -60,16 +58,5 @@ def calendar_context(month=None, user=None, selected_scope=None):
     }
 
 
-def render_calendar_html(context):
-    brand = Path(__file__).resolve().parent / 'static' / 'studio' / 'brand'
-    images = {key: 'data:image/png;base64,' + base64.b64encode((brand / name).read_bytes()).decode('ascii')
-              for key, name in [('symbol', 'logo.png'), ('wordmark', 'wordmark.png')]}
-    return render_to_string('studio/calendar_pdf.html', {**context, **images})
-
-
 def render_calendar_pdf(context):
-    from weasyprint import HTML
-    from weasyprint.urls import URLFetcher
-
-    return HTML(string=render_calendar_html(context), url_fetcher=URLFetcher(
-        allowed_protocols={'data'}, allow_redirects=False)).write_pdf()
+    return render_report('studio/calendar_pdf.html', context)

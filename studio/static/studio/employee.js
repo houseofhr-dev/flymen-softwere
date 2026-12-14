@@ -48,7 +48,7 @@
 
   function paymentsTable(rows){
     if(!rows.length)return empty('No payments yet','Your recorded payments appear here.','','','transactions');
-    return `<div class="table-wrap"><table><thead><tr><th>Payment</th><th>Date</th><th>Status</th><th class="numeric">Amount</th></tr></thead><tbody>${rows.map(t=>`<tr><td><button class="table-title" data-action="view-transaction" data-id="${t.id}">${esc(t.category)}</button><div class="secondary">${esc(t.number)}</div></td><td>${dateText(t.date)}</td><td><span class="badge">${t.void?'Reversed':label(t.direction)}</span></td><td class="numeric ${t.void?'reversed':''}">${t.direction==='received'?'+':'−'}${money(t.amount)}</td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="table-wrap staff-payments"><table><thead><tr><th>Payment</th><th>Date</th><th>Status</th><th class="numeric">Amount</th></tr></thead><tbody>${rows.map(t=>`<tr><td><button class="table-title" data-action="view-transaction" data-id="${t.id}">${esc(t.category)}</button><div class="secondary">${esc(t.number)}</div></td><td>${dateText(t.date)}</td><td><span class="badge">${t.void?'Reversed':label(t.direction)}</span></td><td class="numeric ${t.void?'reversed':''}">${t.direction==='received'?'+':'−'}${money(t.amount)}</td></tr>`).join('')}</tbody></table></div>`;
   }
   function ordersTable(rows){return orderUI.table(rows);}
   function dashboard(){
@@ -72,7 +72,8 @@
   const pages={dashboard,transactions:transactionsPage,orders:ordersPage,calendar:calendarPage,profile:profilePage};
   function render(){
     const requested=(location.hash.slice(1)||'dashboard').split('/')[0];currentPage=pages[requested]?requested:'dashboard';
-    applyAppearance(state.preferences);main.innerHTML=pages[currentPage]();orderUI.mount();
+    applyAppearance(state.preferences);main.dataset.view=currentPage;
+    main.innerHTML=pages[currentPage]();orderUI.mount();
     $$('[data-page]').forEach(a=>{const active=a.dataset.page===currentPage;a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
     $('#breadcrumb-page').textContent=label(currentPage);$('#order-count').textContent=state.summary.active_orders;
     $('#profile-name').textContent=state.profile.name;$('#profile-avatar').textContent=initial(state.profile.name);
