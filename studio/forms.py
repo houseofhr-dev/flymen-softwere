@@ -1,7 +1,7 @@
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
-from .models import Account, Order, Transaction, Event, Workspace, OwnerPreference, Staff, Notice
+from .models import Account, Order, OrderReference, Transaction, Event, Workspace, OwnerPreference, Staff, Notice
 
 
 class AccountForm(forms.ModelForm):
@@ -48,7 +48,8 @@ class OrderForm(forms.ModelForm):
         legacy = re.fullmatch(r'FL-(\d+)', value, re.I)
         if legacy and Order.objects.filter(pk=int(legacy[1]), code__isnull=True).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError('This order ID is already in use.')
-        if value and Order.objects.filter(code__iexact=value).exclude(pk=self.instance.pk).exists():
+        if value and (Order.objects.filter(code__iexact=value).exclude(pk=self.instance.pk).exists() or
+                      OrderReference.objects.filter(number__iexact=value).exists()):
             raise forms.ValidationError('This order ID is already in use.')
         return value or None
 

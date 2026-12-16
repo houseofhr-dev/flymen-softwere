@@ -9,13 +9,14 @@ window.createFlymenOrders=function(h){
  const combo=(name,title,value='',extras='')=>`<div class="field"><label for="field-${name}">${title}</label><div class="search-select"><input name="${name}" id="field-${name}" value="${esc(value)}" role="combobox" aria-label="${title}" aria-autocomplete="list" aria-controls="${name}-options" aria-expanded="false" autocomplete="off" ${extras}><span class="select-chevron" aria-hidden="true">${icon('chevron')}</span><div class="select-options" id="${name}-options" role="listbox" aria-label="${title} options" hidden></div></div></div>`;
  function dispose(){pickers.forEach(p=>p.destroy());pickers=[];}
  document.querySelector('#dialog').addEventListener('close',dispose);
- function table(rows){return rows.length?`<div class="order-list"><div class="order-list-head"><span>Order / customer</span><span>Follow-up</span><span>Expected finish</span><span>Stage</span></div>${rows.map(o=>`<a class="order-list-row" href="#orders/${o.id}" aria-label="Open ${esc(o.number)}"><span class="order-list-title"><small>${esc(o.number)}</small><strong>${esc(o.title)}</strong><span>${esc(o.customer_name)}</span></span><span class="order-followup">${esc((o.assigned_names||[]).join(', ')||'—')}</span><span class="order-due"><small>Expected finish</small>${dateText(o.due_on,{year:'numeric'})}<small>${production.deadline(o)} · ${o.production?.progress||0}%</small></span><span class="badge ${['ready','delivered'].includes(o.status)?'tone-success':o.status==='cancelled'?'tone-danger':'tone-info'}">${esc(o.stage_name||label(o.status))}</span></a>`).join('')}</div>`:'<div class="empty-state"><h3>No orders yet</h3><p>Your production orders appear here.</p></div>';}
+ function table(rows){return rows.length?`<div class="order-list"><div class="order-list-head"><span>Order / customer</span><span>Follow-up</span><span>Expected finish</span><span>Status</span></div>${rows.map(o=>`<a class="order-list-row" href="#orders/${o.id}" aria-label="Open ${esc(o.number)}"><span class="order-list-title"><small>${esc(o.number)}</small><strong>${esc(o.title)}</strong><span>${esc(o.customer_name)}</span></span><span class="order-followup">${esc((o.assigned_names||[]).join(', ')||'—')}</span><span class="order-due"><small>Expected finish</small>${dateText(o.due_on,{year:'numeric'})}<small>${o.production_closed?'Complete':production.deadline(o)+' · '+(o.production?.progress||0)+'%'}</small></span><span class="badge ${['ready','delivered'].includes(o.status)?'tone-success':o.status==='cancelled'?'tone-danger':'tone-info'}">${esc(o.stage_name||label(o.status))}</span></a>`).join('')}</div>`:'<div class="empty-state"><h3>No orders yet</h3><p>Your production orders appear here.</p></div>';}
  function listRow(o){
   const p=o.production, cover=o.files.find(f=>f.kind==='cover'&&f.preview);
-  const finished=['ready','delivered'].includes(o.status);
-  const stageTone=finished?'success':o.status==='cancelled'?'danger':'info';
+  const bill=p.bill, due=bill&&Number(bill.pending)>0;
+  const finished=o.production_closed||['ready','delivered'].includes(o.status);
+  const stageTone=due?bill.overdue_days?'danger':'warning':finished?'success':o.status==='cancelled'?'danger':'info';
   const dueTone=finished?'success':['cancelled','draft'].includes(o.status)?'muted':p.days_left<0?'danger':p.days_left<=3?'warning':'muted';
-  const pieces=p.books.length?p.final:o.quantity;
+  const pieces=bill?bill.quantity:p.books.length?p.final:o.quantity;
   const deadline=o.status==='ready'?'Ready':o.status==='draft'?'Draft':production.deadline(o);
   return `<a class="order-list-row order-entry" href="#orders/${o.id}" aria-label="Open ${esc(o.number)}">
     <span class="entry-order">
@@ -24,10 +25,11 @@ window.createFlymenOrders=function(h){
     </span>
     <span class="entry-pair entry-customer"><strong>${esc(o.customer_name)}</strong><small>${esc(o.assigned_names?.join(', ')||'Unassigned')}</small></span>
     <span class="entry-stage"><span class="badge tone-${stageTone}">${esc(o.stage_name||label(o.status))}</span>
-      ${p.stage_count?`<span class="entry-progress"><progress value="${p.done_count}" max="${p.stage_count}" aria-label="Completed stages"></progress>${p.progress}%</span>`:''}</span>
+      ${!o.production_closed&&p.stage_count?`<span class="entry-progress"><progress value="${p.done_count}" max="${p.stage_count}" aria-label="Completed stages"></progress>${p.progress}%</span>`:''}</span>
     <span class="entry-pair entry-pieces"><strong>${pieces??'—'}</strong><small>${p.books.length?p.expected+' expected':'Pieces'}</small></span>
     <span class="entry-pair entry-expenses"><small>Expenses</small><strong>${money(p.expense_total)}</strong></span>
-    <span class="entry-pair entry-deadline"><strong>${dateText(o.due_on,{year:'numeric'})}</strong><small class="tone-${dueTone}">${deadline}</small></span>
+    <span class="entry-pair entry-deadline">${bill?`<strong>${money(bill.pending)}</strong><small class="tone-${stageTone}">${due?(bill.overdue_days?bill.overdue_days+'d overdue':'Balance due'):esc(bill.status)}</small>`:
+        o.production_closed?'<strong>Complete</strong>':`<strong>${dateText(o.due_on,{year:'numeric'})}</strong><small class="tone-${dueTone}">${deadline}</small>`}</span>
     <span class="entry-open">${icon('chevron')}</span>
   </a>`;
  }
@@ -37,11 +39,21 @@ window.createFlymenOrders=function(h){
   const all=h.state().orders.filter(o=>!o.archived);
   const searched=all.filter(o=>matches({...o,team:o.assigned_names?.join(' ')},['title','number','customer_name','team','stage_name']));
   const current=h.filters().status||'';
-  const active=o=>!['draft','cancelled','ready','delivered'].includes(o.status);
-  const groups=[['','All orders'],['active','In production'],['overdue','Overdue'],['ready','Ready']];
-  const inGroup=(o,key)=>key==='active'?active(o):key==='overdue'?active(o)&&o.production.days_left<0:!key||o.status===key;
+  const active=o=>!o.production_closed&&!['draft','cancelled','ready','delivered'].includes(o.status);
+  const groups=[['','All orders'],['active','In production'],['overdue','Overdue'],['ready','Ready'],
+    ...(h.staff?[]:[['due','Payment due']]),['closed',h.staff?'Complete':'Closed']];
+  const inGroup=(o,key)=>{
+    if(!key)return true;
+    if(o.production_closed){
+      if(h.staff)return key==='closed';
+      const bill=o.production.bill;
+      return key===(bill.fully_paid?'closed':Number(bill.pending)>0?'due':'written-off');
+    }
+    return key==='active'?active(o):key==='overdue'?active(o)&&o.production.days_left<0:o.status===key;
+  };
   const rows=searched.filter(o=>inGroup(o,current));
-  const options=[['','All statuses'],['active','In production'],['overdue','Overdue'],...statuses.map(v=>[v,label(v)])];
+  const options=[['','All statuses'],...groups.slice(1).filter(([key])=>key!=='ready'),...statuses.map(v=>[v,label(v)])];
+  if(!h.staff)options.push(['written-off','Written off']);
   const filters=groups.map(([key,title])=>`<button type="button" data-action="filter-orders" data-status="${key}" aria-pressed="${current===key}">
     ${title}<span>${searched.filter(o=>inGroup(o,key)).length}</span></button>`).join('');
   return `<div class="orders-page">
@@ -50,7 +62,7 @@ window.createFlymenOrders=function(h){
       <div class="register-tools"><div class="order-groups" role="group" aria-label="Filter orders">${filters}</div>
         <div class="register-search">${search('Search orders…')}${filterSelect('status',options)}</div>
       </div>
-      ${rows.length?`<div class="order-columns"><span>Order</span><span>Customer / Follow-up</span><span>Stage</span><span>Pieces</span><span>Expenses</span><span>Expected finish</span><span></span></div>
+      ${rows.length?`<div class="order-columns"><span>Order</span><span>Customer / Follow-up</span><span>Status</span><span>Pieces</span><span>Expenses</span><span>${h.staff?'Finish':'Finish / Due'}</span><span></span></div>
         ${rows.map(listRow).join('')}`:`<div class="empty-state"><h3>${all.length?'No matching orders':h.staff?'No assigned orders':'No orders yet'}</h3>
           ${all.length?button('Clear filters','clear-order-filters'):''}</div>`}
     </section>
@@ -77,7 +89,20 @@ window.createFlymenOrders=function(h){
   const o=h.state().orders.find(o=>o.id===Number(id));if(!o)return;
   const item=h.state().recycle_bin.find(r=>r.kind==='order'&&r.id===o.id);
   if(permanent&&!item?.can_delete){h.notify(item?.reason||'Move this order to the recycle bin first.');return;}
-  const hint=permanent?'This unused order and its files will be permanently removed. This cannot be undone.':'Move this order to the recycle bin. Bills, payments, commissions and balances stay unchanged. You can restore it later.';
+  if(!permanent&&!o.production_closed&&!Number(o.total)){
+   if(o.production.books.length){
+    modal('Delete the cutting book first',`<p class="detail-note">${esc(o.number)} has ${o.production.books.length} products. Review and delete its cutting book before moving the order to the recycle bin.</p>
+      <div class="form-actions"><a class="button primary" href="#orders/${o.id}/cutting">Open cutting book</a></div>`);
+    return;
+   }
+   const entries=h.state().daybook.filter(r=>r.order===o.id&&!r.void&&r.key.startsWith('transaction:'));
+   if(entries.length){
+    modal('Review order transactions',`<p class="detail-note">Clear or reverse these entries before deleting the order. Clearing keeps balances unchanged.</p>
+      ${entries.map(r=>`<a class="report-entry" href="#transactions/${r.id}"><span>${esc(r.number)} · ${esc(r.kind)}</span><strong>${money(r.amount)}</strong></a>`).join('')}`);
+    return;
+   }
+  }
+  const hint=permanent?'The order, production details and files will be permanently removed. Bills, transactions and commissions stay in the ledger. This cannot be undone.':'Move this order to the recycle bin. Bills, payments, commissions and balances stay unchanged. You can restore it later.';
   formModal(permanent?'Delete permanently?':'Delete order?',permanent?'order.delete':'order.trash',
    `<p class="span-2 detail-note"><strong>${esc(o.number)} · ${esc(o.title)}</strong><br>${o.stages.length} stages · ${o.files.length} files · ${o.production.books.length} products</p>`+
    field('confirm_number','Type order ID','text','','required maxlength="40" autocomplete="off"')+
@@ -89,11 +114,13 @@ window.createFlymenOrders=function(h){
  }
  function archivedDetail(o){
   const bill=o.production.bill;
+  const item=h.state().recycle_bin.find(r=>r.kind==='order'&&r.id===o.id);
   return heading(esc(o.title),'',`<a class="text-link" href="#recycle-bin">Recycle bin</a>`+button('Restore order','restore',`data-collection="order" data-id="${o.id}"`))+
-   `<section class="panel transaction-detail"><span class="badge tone-danger">In recycle bin</span><dl class="profile-details"><div><dt>Order ID</dt><dd>${esc(o.number)}</dd></div><div><dt>Customer</dt><dd>${esc(o.customer_name)}</dd></div><div><dt>Deleted by</dt><dd>${esc(o.deleted_by)}</dd></div><div><dt>Deleted on</dt><dd>${dateText(String(o.deleted_at).slice(0,10),{year:'numeric'})}</dd></div><div><dt>Reason</dt><dd>${esc(o.deletion_reason)}</dd></div></dl><p class="form-hint">Financial records and balances are unchanged. Restore this order to continue work or record payments.</p><div class="form-actions">${o.production.books.length?`<a class="button" href="/export/orders/${o.id}/cutting/">Cutting book PDF</a>`:''}${bill?`<a class="button" href="/export/bills/${bill.id}/">Bill PDF</a>`:''}</div>${o.files.length?`<h2>Saved files</h2>${o.files.map(f=>`<p><a href="${f.url}">${esc(f.name)}</a> <small>${size(f.size)}</small></p>`).join('')}`:''}</section>`;
+   `<section class="panel transaction-detail"><span class="badge tone-danger">In recycle bin</span><dl class="profile-details"><div><dt>Order ID</dt><dd>${esc(o.number)}</dd></div><div><dt>Customer</dt><dd>${esc(o.customer_name)}</dd></div><div><dt>Deleted by</dt><dd>${esc(o.deleted_by)}</dd></div><div><dt>Deleted on</dt><dd>${dateText(String(o.deleted_at).slice(0,10),{year:'numeric'})}</dd></div><div><dt>Reason</dt><dd>${esc(o.deletion_reason)}</dd></div></dl><p class="form-hint">Financial records and balances are unchanged. Restore this order to continue work or record payments.</p><div class="form-actions">${item?.can_delete?button('Delete permanently','delete-record',`data-collection="order" data-id="${o.id}"`):esc(item?.reason||'')}${bill?`<a class="button" href="/export/orders/${o.id}/report/">Export report</a>`:''}${o.production.books.length?`<a class="button" href="/export/orders/${o.id}/cutting/">Cutting book PDF</a>`:''}${bill?`<a class="button" href="/export/bills/${bill.id}/">Bill PDF</a>`:''}</div>${o.files.length?`<h2>Saved files</h2>${o.files.map(f=>`<p><a href="${f.url}">${esc(f.name)}</a> <small>${size(f.size)}</small></p>`).join('')}`:''}</section>`;
  }
  function detail(id){const o=h.state().orders.find(o=>o.id===Number(id));if(!o)return heading('Order unavailable','',`<a class="button" href="#orders">Orders</a>`);
   if(o.archived)return archivedDetail(o);
+  if(o.production_closed)return production.report(o);
   if(location.hash.split('/')[2]==='cutting')return cutting.page(o);
   if(location.hash.split('/')[2]==='expense')return production.expensePage(o,location.hash.split('/')[3]);
   const cover=o.files.find(f=>f.kind==='cover'),stages=o.stages||[],chosen=stages.find(s=>s.id===selectedStages.get(o.id))||stages.find(s=>s.state==='active')||stages[0];

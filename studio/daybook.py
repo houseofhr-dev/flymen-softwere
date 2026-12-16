@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.forms.models import model_to_dict
 from django.utils import timezone
 from .models import (Account, Order, Transaction, TransactionTag, TransactionRevision,
-                     DaybookHidden, OrderBill, BillCommission, BillAdjustment)
+                     DaybookHidden, OrderReference, OrderBill, BillCommission, BillAdjustment)
 
 ZERO = Decimal('0.00')
 
@@ -15,8 +15,10 @@ def balances():
     for order in Order.objects.prefetch_related('bills'):
         if order.posted:
             values[order.customer_id] += order.total
-    for bill in OrderBill.objects.filter(void=False).select_related('order'):
-        values[bill.order.customer_id] -= bill.write_off
+    for ref in OrderReference.objects.all():
+        values[ref.customer_id] += ref.total
+    for bill in OrderBill.objects.filter(void=False).select_related('order', 'order_reference'):
+        values[bill.source.customer_id] -= bill.write_off
     for c in BillCommission.objects.filter(bill__void=False).select_related('staff'):
         values[c.staff.account_id] -= c.amount
     for t in Transaction.objects.filter(void=False):
@@ -65,6 +67,8 @@ def tag_effects(names):
 
 
 def assert_visible(item):
+    if item.order_reference_id:
+        raise ValidationError('This order was deleted. Its financial history is read-only.')
     if DaybookHidden.objects.filter(key=f'transaction:{item.pk}').exists():
         raise ValidationError('This entry was cleared from the daybook and cannot be changed.')
 
@@ -108,6 +112,8 @@ def mutate(action, data, actor):
         return f'{len(set(keys))} entries cleared · balances unchanged'
     if action in ('bill.close', 'bill.reopen'):
         bill = record(OrderBill, data.get('id'))
+        if not bill.order_id:
+            raise ValidationError('This bill belongs to a deleted order.')
         bill.order.require_active()
         if bill.void:
             raise ValidationError('A reversed bill cannot be closed.')
@@ -158,6 +164,8 @@ def mutate(action, data, actor):
             item.reference = original['reference']
         if item.stage_id and (item.kind not in ('payment', 'credit') or item.kind == 'payment' and not item.affect_from or not item.affect_to):
             raise ValidationError('Stage expenses must remain cash payments or credit payables.')
+        if item.order_id and active_bill(item.order) and (item.kind != 'receipt' or original and original['kind'] != 'receipt'):
+            raise ValidationError('Billed orders only accept customer receipts.')
         if item.order_id and item.kind == 'receipt':
             bill = active_bill(item.order)
             if not item.affect_from or not item.affect_to:
@@ -206,7 +214,7 @@ def rows(state):
             'non_cash': True, 'void': False, 'url': f'#accounts/{o["account"]}', 'account_ids': [o['account']]})
     for j in state['journal_entries']:
         account_ids = j.get('account_ids', [])
-        result.append({**j, 'key': j['id'].replace('-', ':', 1), 'url': f'#orders/{j["order"]}', 'account_ids': account_ids})
+        result.append({**j, 'key': j['id'].replace('-', ':', 1), 'url': f'#orders/{j["order"]}' if j['order'] else f'#accounts/{account_ids[0]}', 'account_ids': account_ids})
     return sorted([r for r in result if r['key'] not in hidden], key=lambda r: (str(r['date']), str(r.get('time') or ''), r['key']), reverse=True)
 
 

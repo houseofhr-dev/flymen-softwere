@@ -24,6 +24,14 @@
         {% if a.opening_description %}<p class="sub">{{ a.opening_description }}</p>{% endif %}
       </div>
     </div>
+    {% if a.sales %}
+    <div class="totals">
+      <div><small>Billed orders</small><strong>{{ a.sales.orders }}</strong></div>
+      <div><small>Pieces billed</small><strong>{{ a.sales.pieces }}</strong></div>
+      <div><small>Pieces this month</small><strong>{{ a.sales.monthly }}</strong></div>
+      <div><small>In production</small><strong>{{ a.sales.in_work|default:0 }}</strong></div>
+    </div>
+    {% endif %}
     <table class="details">
       <tbody>
         <tr style="border-top: .7pt solid"><th>Phone</th><td>{{ a.phone|default:'—' }}</td></tr>

@@ -65,6 +65,8 @@ def upload(request, order_id):
         with transaction.atomic():
             order = Order.objects.get(pk=order_id)
             order.require_active()
+            from .production import editable_pricing
+            editable_pricing(order)
             prior = OrderFile.objects.filter(request_key=key).first()
             if prior:
                 if prior.digest != checksum:

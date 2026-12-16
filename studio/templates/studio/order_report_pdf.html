@@ -1,0 +1,66 @@
+{% extends "studio/export_base.html" %}
+{% block title %}Order report · {{ order.number }}{% endblock %}
+{% block label %}Order report · {{ bill.number }}{% endblock %}
+{% block styles %}
+  .section { border-top: .7pt solid; padding: 4mm 5mm; break-after: avoid; }
+  .heading { padding-block: 6mm; }
+  .totals strong { font-size: 10pt; }
+  .totals > div { padding: 3mm 4mm; }
+  .totals small { font-size: 6.9pt; }
+{% endblock %}
+{% block content %}
+  <div class="heading">
+    <div><h1>{{ order.title }}</h1><p>{{ order.number }} · {{ order.customer.name }}</p>
+      <p class="sub">Follow-up · {{ team|default:"Unassigned" }}</p>
+    </div>
+    <div><strong>{{ bill.status }}</strong><p>Billed {{ bill.date|date:"d M Y" }}</p>
+      {% if bill.due_on %}<p>Due {{ bill.due_on|date:"d M Y" }}</p>{% endif %}
+      {% if bill.fully_paid %}<p>Paid {{ bill.paid_on|date:"d M Y" }}</p>
+      {% elif bill.overdue_days %}<p>{{ bill.overdue_days }} day{{ bill.overdue_days|pluralize }} overdue</p>
+      {% elif bill.age_days %}<p>Pending for {{ bill.age_days }} day{{ bill.age_days|pluralize }}</p>{% endif %}
+    </div>
+  </div>
+  <div class="totals">
+    <div><small>Billed · INR</small><strong>{{ bill.total }}</strong></div>
+    <div><small>Received</small><strong>{{ bill.received }}</strong></div>
+    <div><small>Written off</small><strong>{{ bill.write_off }}</strong></div>
+    <div><small>Balance due</small><strong>{{ bill.pending }}</strong></div>
+  </div>
+  <table>
+    <colgroup><col style="width:37%"><col style="width:15%"><col style="width:23%"><col style="width:25%"></colgroup>
+    <thead><tr><th>Product</th><th class="numeric">Pieces</th><th class="numeric">Rate</th><th class="numeric">Amount</th></tr></thead>
+    <tbody>
+      {% for line in bill.lines %}
+      <tr><td>{{ line.name }}</td><td class="numeric">{{ line.final }}</td><td class="numeric">{{ line.rate }}</td><td class="numeric">{{ line.amount }}</td></tr>
+      {% endfor %}
+      <tr class="sum"><td>Total</td><td class="numeric">{{ bill.quantity }}</td><td colspan="2" class="numeric">{{ bill.total }}</td></tr>
+    </tbody>
+  </table>
+  <h2 class="section">Receipts</h2>
+  <table>
+    <colgroup><col style="width:20%"><col style="width:22%"><col style="width:33%"><col style="width:25%"></colgroup>
+    <thead><tr><th>Date</th><th>Receipt</th><th>Paid into</th><th class="numeric">Amount</th></tr></thead>
+    <tbody>
+      {% for r in bill.receipts %}
+      <tr><td>{{ r.date|date:"d M Y" }}</td><td>{{ r.number }}</td><td>{{ r.account }}<p class="sub">{{ r.actor }}</p></td><td class="numeric">{{ r.amount }}</td></tr>
+      {% empty %}<tr><td colspan="4">No receipts yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <h2 class="section">Production costs</h2>
+  <div class="totals">
+    <div><small>Cash</small><strong>{{ production.cash_total }}</strong></div>
+    <div><small>Credit</small><strong>{{ production.credit_total }}</strong></div>
+    <div><small>Total expenses</small><strong>{{ production.expense_total }}</strong></div>
+    <div><small>Commission</small><strong>{{ bill.commission }}</strong></div>
+  </div>
+  <table>
+    <colgroup><col style="width:20%"><col style="width:37%"><col style="width:18%"><col style="width:25%"></colgroup>
+    <thead><tr><th>Date</th><th>Payee</th><th>Mode</th><th class="numeric">Amount</th></tr></thead>
+    <tbody>
+      {% for e in production.expenses %}{% if not e.void %}
+      <tr><td>{{ e.date|date:"d M Y" }}</td><td>{{ e.to_name }}<p class="sub">{{ e.number }} · {{ e.kind|title }}</p></td><td>{{ e.payment_mode|title }}</td><td class="numeric">{{ e.amount }}</td></tr>
+      {% endif %}{% endfor %}
+    </tbody>
+  </table>
+  <p class="note">Expenses included at billing · INR {{ bill.costed }}<br>Bill applied by {{ bill.actor }} · All amounts in INR</p>
+{% endblock %}

@@ -16,6 +16,7 @@ def export(request):
     rows = filtered(snapshot(user=request.user)['daybook'], request.GET)
     receipts = sum((Decimal(r['amount']) for r in rows if r['kind'] == 'receipt' and not r['void']), Decimal('0'))
     payments = sum((Decimal(r['amount']) for r in rows if r['kind'] == 'payment' and not r['void']), Decimal('0'))
+    credit = sum((Decimal(r['amount']) for r in rows if r['kind'] == 'credit' and not r['void']), Decimal('0'))
     if request.GET.get('format') == 'csv':
         response = HttpResponse(content_type='text/csv; charset=utf-8')
         response.write('\ufeff')
@@ -32,5 +33,5 @@ def export(request):
     for row in rows:
         row['date'] = str(row['date'])
         row['time'] = str(row.get('time') or '')[:5]
-    return pdf('studio/daybook_pdf.html', {'rows': rows, 'receipts': receipts, 'payments': payments, 'net': receipts-payments,
+    return pdf('studio/daybook_pdf.html', {'rows': rows, 'receipts': receipts, 'payments': payments, 'credit': credit, 'net': receipts-payments,
         'filters': ' · '.join(f'{k.replace("_", " ")}: {v}' for k,v in request.GET.items() if v and k!='format')}, 'flymen-daybook.pdf')

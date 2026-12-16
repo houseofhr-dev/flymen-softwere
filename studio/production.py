@@ -55,6 +55,7 @@ def checked_order(order, actor, owner_only=False, writable=True):
         raise PermissionDenied('This action is unavailable for this staff login or order.')
     if writable:
         order.require_active()
+        editable_pricing(order)
     if writable and order.status in ('draft', 'cancelled', 'delivered'):
         raise ValidationError('Reopen or confirm the order before changing production.')
     return order
@@ -76,7 +77,7 @@ def order_status_label(order, staff):
 
 def editable_pricing(order):
     if active_bill(order):
-        raise ValidationError('Reverse the applied bill before changing quantities or pricing.')
+        raise ValidationError('Production is closed. Reverse the applied bill before changing this order.')
 
 
 def stamp(item, actor):
@@ -222,7 +223,7 @@ def details(order, staff=False):
     days = (order.due_on - timezone.localdate()).days
     production = {
         'days_left': days, 'done_count': done, 'stage_count': len(stages),
-        'progress': done * 100 // len(stages) if stages else 0,
+        'progress': 100 if bill else done * 100 // len(stages) if stages else 0,
         'quantities_locked': bool(bill),
         'expected': quantities['expected'], 'final': quantities['final'],
         'stage_quantities': quantities['stages'],
@@ -251,16 +252,24 @@ def details(order, staff=False):
     }
     if staff:
         return {'production': production}
-    receipts = list(order.transactions.filter(kind='receipt', void=False))
+    receipts = list(order.transactions.filter(kind='receipt', void=False, affect_from=True)
+                    .select_related('to_account').order_by('date', 'id'))
     received = sum((t.amount for t in receipts), ZERO)
     remaining = bill.total - bill.write_off - received if bill else ZERO
-    paid_on = max((t.date for t in receipts), default=None) if bill and remaining <= 0 else None
+    fully_paid = bool(bill and received == bill.total)
+    paid_on = receipts[-1].date if fully_paid and receipts else None
     production.update({
-        'pricing': pricing(order),
+        'pricing': bill.snapshot if bill else pricing(order),
         'costing_extras': order.costing_extras,
         'costing_commissions': order.costing_commissions,
         'bill': ({'id': bill.pk, 'number': bill.number, 'date': bill.date, 'due_on': bill.due_on,
                   'closed': bill.closed, 'quantity': bill.quantity, 'actor': bill.created_by, 'paid_on': paid_on,
+                  'fully_paid': fully_paid,
+                  'status': 'Closed' if fully_paid else 'Written off' if remaining <= 0 else 'Payment due',
+                  'receipts': [{'id': t.pk, 'number': t.number, 'date': t.date, 'account': t.to_account.name,
+                                'amount': money(t.amount), 'actor': t.created_by} for t in receipts],
+                  'costed': money(bill.expense_total),
+                  'commission': bill.snapshot.get('commission_total', '0.00'),
                   'write_off': money(bill.write_off), 'total': money(bill.total), 'received': money(received), 'pending': money(max(remaining, ZERO)),
                   'age_days': max(0, (timezone.localdate() - bill.date).days) if remaining > 0 else 0,
                   'overdue_days': max(0, (timezone.localdate() - bill.due_on).days) if bill.due_on and remaining > 0 else 0,
@@ -337,15 +346,35 @@ def mutate(action, data, actor):
             message = f'Stage updated · {item.name} · {item.get_state_display()}'
         else:
             raise ValidationError('Unknown stage action.')
+    elif action == 'cutting.clear':
+        order = checked_order(record(Order, data.get('order')), actor, owner_only=True, writable=False)
+        order.require_active()
+        editable_pricing(order)
+        if str(data.get('confirm_number', '')).strip() != order.number:
+            raise ValidationError('Type the exact order ID to confirm.')
+        books = order.cutting_books.all()
+        count = books.count()
+        if not count:
+            raise ValidationError('The cutting book is already empty.')
+        # Removing production data never reverses a money movement.
+        Transaction.objects.filter(cutting_book__in=books).update(cutting_book=None)
+        QuantityChange.objects.filter(book__in=books).delete()
+        books.delete()
+        order.selling_price_override = None
+        order.save(update_fields=['selling_price_override'])
+        message = f'Cutting book deleted · {order.number} · {count} products'
     elif action.startswith('cutting.'):
         book = record(CuttingBook, data['id']) if data.get('id') else CuttingBook(order=record(Order, data.get('order')))
         order = checked_order(book.order, actor)
-        editable_pricing(order)
         if order.pricing_mode == 'legacy' and order.total:
             raise ValidationError('This older priced order retains its existing ledger. Finish its existing billing before changing production pricing.')
         if action == 'cutting.delete':
-            if book.expenses.exists() or book.quantity_changes.exists():
-                raise ValidationError('A product with expenses or quantity history cannot be removed.')
+            if not book.pk:
+                raise ValidationError('Choose a product to remove.')
+            if book.expenses.filter(void=False).exists() or book.quantity_changes.filter(void=False).exists():
+                raise ValidationError('Reverse the linked expenses and quantity changes first.')
+            book.expenses.update(cutting_book=None)
+            book.quantity_changes.all().delete()
             name = book.name
             book.delete()
             message = f'Cutting book removed · {name}'
@@ -392,7 +421,6 @@ def mutate(action, data, actor):
         order = checked_stage(item.stage, actor)
         if action == 'quantity.add' and item.stage.code in OWNER_STAGES:
             raise ValidationError('Adjust pieces on a production stage instead.')
-        editable_pricing(order)
         if item.book.order_id != order.pk:
             raise ValidationError('Choose a product from this order.')
         if action == 'quantity.add' and not item.pk:
@@ -441,7 +469,9 @@ def mutate(action, data, actor):
         item = record(Transaction, data.get('id'))
         if not item.stage_id:
             raise ValidationError('Choose a stage payment.')
-        order = checked_order(item.order, actor, owner_only=True)
+        # Owners can correct an actual payment without rewriting an issued bill.
+        order = checked_order(item.order, actor, owner_only=True, writable=False)
+        order.require_active()
         from .daybook import assert_visible
         assert_visible(item)
         if item.void:
@@ -452,7 +482,6 @@ def mutate(action, data, actor):
         message = f'Stage expense reversed · {item.number} · {item.void_reason}'
     elif action == 'costing.expenses':
         order = checked_order(record(Order, data.get('order')), actor, owner_only=True)
-        editable_pricing(order)
         ids = data.get('selected')
         rows = order.transactions.filter(kind__in=['payment', 'credit'], void=False)
         allowed = set(rows.values_list('pk', flat=True))
@@ -468,7 +497,6 @@ def mutate(action, data, actor):
         message = f'Costing expenses saved · {order.number} · {len(set(ids))} selected'
     elif action == 'costing.price':
         order = checked_order(record(Order, data.get('order')), actor, owner_only=True)
-        editable_pricing(order)
         if 'rate' not in data:
             raise ValidationError('Enter a price per piece or choose the calculated price.')
         if data['rate'] is None:
@@ -486,7 +514,6 @@ def mutate(action, data, actor):
     elif action == 'costing.save':
         book = record(CuttingBook, data.get('id')) if not data.get('order') else None
         order = checked_order(record(Order, data['order']) if book is None else book.order, actor, owner_only=True)
-        editable_pricing(order)
         extras, commissions = data.get('extras', []), data.get('commissions', [])
         if not isinstance(extras, list) or not isinstance(commissions, list) or len(extras) > 30 or len(commissions) > 30:
             raise ValidationError('Use up to 30 additions or commission entries per product.')
@@ -520,7 +547,6 @@ def mutate(action, data, actor):
         order = checked_order(record(Order, data.get('order')), actor, owner_only=True)
         if order.pricing_mode == 'legacy' and order.total:
             raise ValidationError('This older order already has a posted value; another bill would duplicate it.')
-        editable_pricing(order)
         result = pricing(order)
         if result['errors']:
             raise ValidationError(result['errors'])
@@ -549,6 +575,8 @@ def mutate(action, data, actor):
         message = f'Bill applied · {bill.number} · {order.number} · ₹{money(bill.total)}'
     elif action == 'bill.void':
         bill = record(OrderBill, data.get('id'))
+        if not bill.order_id:
+            raise ValidationError('A deleted order’s bill is read-only.')
         order = checked_order(bill.order, actor, owner_only=True, writable=False)
         order.require_active()
         if bill.closed or bill.write_off:

@@ -105,9 +105,11 @@ class ProductionTests(TestCase):
         self.assertEqual(p['progress'], 20)
         self.assertEqual(self.order.stages.filter(state='active').count(), 1)
         self.order.refresh_from_db(); self.assertEqual(self.order.stages.get(state='active').pk, self.stitch.pk)
-        self.book(); self.expense(); self.apply()
-        for stage in self.order.stages.exclude(state='done'):
+        self.book(); self.expense()
+        for stage in self.order.stages.exclude(state='done').exclude(code='billing'):
             self.ok('production_stage.save', {'id': stage.pk, 'state': 'done'})
+        self.apply()
+        self.assertEqual(self.post('production_stage.save', {'id': self.cut.pk, 'state': 'active'}).status_code, 400)
         self.assertEqual(self.state()['orders'][0]['production']['progress'], 100)
 
     def test_staff_expense_posts_a_real_payment_without_exposing_balances(self):
@@ -205,7 +207,9 @@ class ProductionTests(TestCase):
         self.assertEqual(self.balance(self.staff.account), '-190.00')
         pdf = self.client.get(f'/export/bills/{bill.pk}/')
         self.assertEqual(PdfReader(io.BytesIO(pdf.content)).pages[0].extract_text().count('17.0000'), 2)
-        self.expense('40')
+        late = self.post('stage_expense.save', {'stage': self.cut.pk, 'date': self.today.isoformat(), 'kind': 'other',
+                         'from_account': self.bank.pk, 'to_account': self.supplier.pk, 'amount': '40', 'notes': 'Late'})
+        self.assertEqual(late.status_code, 400)
         self.assertEqual(self.state()['orders'][0]['production']['bill']['lines'], bill.snapshot['lines'])
 
     def test_wasted_product_cost_is_spread_over_remaining_pieces(self):
@@ -346,6 +350,52 @@ class ProductionTests(TestCase):
             'to_account': self.bank.pk, 'amount': '100', 'category': 'Payment', 'order': self.order.pk})
         bill = self.state()['orders'][0]['production']['bill']
         self.assertEqual(bill['age_days'], 0); self.assertEqual(bill['pending'], '0.00')
+
+    def test_customer_pieces_and_report_follow_invoice_dates_and_receipts(self):
+        previous = self.today.replace(day=1) - timedelta(days=1)
+        older = Order.objects.create(title='Earlier', customer=self.customer, pricing_mode='production',
+                                     placed_on=previous, due_on=previous)
+        OrderBill.objects.create(order=older, date=previous, quantity=12, expense_total=100, total=250)
+        OrderBill.objects.create(order=older, date=previous, quantity=99, expense_total=100, total=300, void=True)
+        def customer_stats():
+            return next(a['sales'] for a in self.state()['accounts'] if a['id'] == self.customer.pk)
+        book = self.book(10)
+        self.ok('quantity.add', {'stage': self.cut.pk, 'book': book.pk, 'delta': -1, 'reason': 'Damaged'})
+        self.assertEqual(customer_stats(), {'pieces': 12, 'monthly': 0, 'orders': 1, 'in_work': 9})
+        self.expense('450')
+        self.apply()
+        self.assertEqual(customer_stats(), {'pieces': 21, 'monthly': 9, 'orders': 2})
+        self.ok('transaction.save', {'kind': 'receipt', 'date': self.today.isoformat(), 'from_account': self.customer.pk,
+            'to_account': self.bank.pk, 'amount': '123', 'category': 'Deposit', 'order': self.order.pk})
+        response = self.client.get(f'/export/orders/{self.order.pk}/report/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Cache-Control'], 'private, no-store')
+        text = ' '.join(p.extract_text() for p in PdfReader(io.BytesIO(response.content)).pages)
+        for part in ('ORDER REPORT', 'Payment due', '450.00', '123.00', '327.00', self.bank.name):
+            self.assertIn(part, text)
+        self.assertEqual(self.post('transaction.save', {'kind': 'payment', 'date': str(self.today),
+            'from_account': self.bank.pk, 'to_account': self.supplier.pk, 'amount': '1',
+            'category': 'Late payment', 'order': self.order.pk}).status_code, 400)
+        self.assertEqual(self.post('order_stage.add', {'name': 'Late', 'order': self.order.pk}).status_code, 400)
+        self.assertEqual(self.post('order.save', {'id': self.order.pk, 'title': 'Late', 'customer': self.customer.pk,
+            'placed_on': str(self.created), 'due_on': str(self.today)}).status_code, 400)
+
+    def test_individual_staff_exports_include_only_their_own_assignments_and_payments(self):
+        Order.objects.create(title='Unassigned work', customer=self.customer, due_on=self.today)
+        Transaction.objects.create(kind='payment', from_account=self.bank, to_account=self.staff.account,
+                                   amount='113.25', date=self.today)
+        params = {'id': self.staff.pk, 'month': str(self.today)[:7]}
+        for user in (self.owner, self.worker):
+            self.client.force_login(user)
+            response = self.client.get('/export/staff/', params)
+            text = ' '.join(p.extract_text() for p in PdfReader(io.BytesIO(response.content)).pages)
+            self.assertIn('STAFF PROFILE', text)
+            self.assertIn('Shirts', text)
+            self.assertIn('113.25', text)
+            self.assertNotIn('Unassigned work', text)
+            response = self.client.get('/export/staff/', {**params, 'format': 'csv'})
+            self.assertIn(self.order.number, response.content.decode())
+            self.assertIn('113.25', response.content.decode())
 
     def test_payment_and_quantity_reversals_keep_history(self):
         book = self.book()

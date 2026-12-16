@@ -150,9 +150,27 @@
 .daybook-filters, .editor-panel, .transaction-detail, .profile-card { padding: var(--panel-pad); }
 .daybook-filter-grid :is(input,select) { height: auto; }
 .daybook-filter-footer small { font-size: .7rem; }
-.daybook-totals { padding: var(--panel-gap) 0; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.daybook-totals { padding: 0 0 var(--panel-gap); grid-template-columns: repeat(4,minmax(0,1fr)); }
 .daybook-totals strong { font-size: 1.2rem; letter-spacing: -.03em; }
-.daybook-row-meta { font-size: .68rem; flex-wrap: wrap; gap: .4rem .7rem; }
+.daybook-row-meta { font-size: .68rem; flex-wrap: wrap; gap: .4rem .7rem; align-items: center; }
+.daybook-main .register-search .search-box { width: 14rem; }
+.daybook-main .panel-head, .daybook-main .daybook-filters { border-top: 1px solid var(--line); }
+.daybook-main .register-search [aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.daybook-main .daybook-filters[hidden] { display: none; }
+.daybook-main .daybook-filter-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.daybook-main .daybook-filter-grid > * { min-width: 0; }
+.daybook-main .daybook-filter-grid .field { margin: 0; }
+.daybook-main .daybook-row .badge { font-size: .66rem; margin: 0; }
+.daybook-main .table-wrap .daybook-row td { padding-block: 1.05rem; overflow-wrap: anywhere; }
+.daybook-main .daybook-table td:nth-child(2) { min-width: 0; white-space: normal; }
+.daybook-main .table-wrap .numeric { width: 15%; font-weight: 500; }
+.daybook-main .daybook-row small, .daybook-row .posting-caption, .daybook-row .no-value { color: var(--muted); }
+.daybook-main .table-wrap .daybook-row:hover { background: var(--accent-soft); }
+.daybook-balances .balance-line:hover { background: var(--accent-soft); }
+.daybook-balances .balance-line strong { font-size: 1.05rem; }
+.transaction-detail .detail-stats { border-bottom: 1px solid var(--line); margin-bottom: var(--panel-gap); }
+.posting-preview { background: var(--soft); }
+.posting-preview > div, .transaction-detail .detail-stats > div { min-width: 0; overflow-wrap: anywhere; }
 .daybook-row :is(p,small), .daybook-date th { font-size: .73rem; }
 .daybook-row strong { font-size: .81rem; overflow-wrap: anywhere; }
 .daybook-date th { background: var(--soft); color: var(--muted); letter-spacing: normal; text-transform: none; }
@@ -184,8 +202,62 @@
 .profile-heading { gap: .85rem; }
 .profile-heading h2 { font-size: 1.03rem; letter-spacing: -.02em; }
 
-@media (min-width: 1300px) {
-  .daybook-filter-grid { grid-template-columns: repeat(5,minmax(0,1fr)); }
+/* Order reports, customer activity and individual staff profiles */
+.report-grid {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0,2fr) minmax(18rem,1fr);
+  gap: var(--panel-gap);
+}
+.report-stack { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--panel-gap); min-width: 0; }
+.customer-sales { margin-bottom: var(--panel-gap); }
+.report-grid .panel-head > span:not(.staff-avatar), .report-due, .customer-sales .panel-head span {
+  font-size: .75rem;
+  color: var(--muted);
+}
+.report-due, .report-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.report-actions { padding: 0 var(--panel-pad) var(--panel-pad); }
+.report-actions:empty { display: none; }
+.report-actions .button:is([data-action="delete-order"],[data-action="reverse-bill"]),
+.button[data-action="cutting-clear"] { color: var(--danger); }
+.order-report .panel-head { flex-wrap: wrap; }
+.report-metrics, .bill-summary.report-metrics {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 1.3rem;
+  margin: 0;
+  padding: var(--panel-pad);
+  background: transparent;
+}
+.report-metrics:has(> div:nth-child(3):last-child) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.report-metrics div { display: grid; align-content: start; gap: .5rem; overflow-wrap: anywhere; }
+.report-metrics div small { color: var(--muted); font-size: .74rem; }
+.report-metrics div strong { font-size: 1.28rem; line-height: 1.25; letter-spacing: -.035em; font-weight: 550; }
+.report-lines { margin: 0; padding: .25rem var(--panel-pad); }
+.report-entry, .report-lines > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+  padding: 1rem 0;
+  font-size: .8rem;
+  overflow-wrap: anywhere;
+}
+.report-lines dt { color: var(--muted); }
+.report-lines dd { margin: 0; font-weight: 500; text-align: right; }
+.report-entry { padding-inline: var(--panel-pad); }
+.report-entry small { display: block; margin-top: .3rem; color: var(--muted); font-size: .7rem; }
+.report-entry strong { font-weight: 550; }
+.report-entry + .report-entry, .report-lines > div + div { border-top: 1px solid var(--line); }
+.report-entry:hover { background: var(--accent-soft); }
+.report-stack .quiet-empty { margin: 0; padding: 1.35rem var(--panel-pad); }
+.staff-contact .panel-head { justify-content: flex-start; overflow-wrap: anywhere; }
+.staff-contact .staff-notes { padding: 0 var(--panel-pad) 1rem; overflow-wrap: anywhere; }
+.staff-card .staff-top:hover h2 { color: var(--accent-ink); }
+.staff-detail .order-list-title strong { overflow-wrap: anywhere; }
+@media (max-width: 960px) {
+  .report-grid { grid-template-columns: minmax(0,1fr); }
+  .staff-contact { grid-row: 1; }
 }
 @media (max-width: 1100px) {
   .account-directory .register-search { width: 100%; }
@@ -213,7 +285,29 @@
   .account-ledger table { min-width: 0; }
   .account-ledger tr td:first-child, .account-ledger tr td:last-child { padding-inline: 0; }
   .account-ledger td[colspan] { grid-column: 1/-1; }
-  .daybook-totals { gap: .5rem; }
+  .daybook-totals { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .65rem; }
+  .daybook-main .daybook-filter-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .daybook-main .register-search { width: 100%; }
+  .daybook-main .register-search .search-box { flex: 1; }
+  #main[data-view="transactions"] .heading-actions:has(.export-actions) {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    width: 100%;
+  }
+  #main[data-view="transactions"] .heading-actions .export-actions {
+    grid-column: span 2;
+    justify-self: stretch;
+  }
+  #main[data-view="transactions"] .export-actions a:first-child { flex: 1; }
+  .daybook-layout .daybook-balances { display: block; }
+  .daybook-main .table-wrap .numeric { width: auto; }
+  .daybook-main .table-wrap .daybook-row td { padding-block: 0; }
+  .daybook-main .table-wrap .daybook-date th { padding: .75rem var(--panel-pad); }
+  .report-metrics, .bill-summary.report-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .report-metrics div strong { font-size: 1.07rem; }
+  .report-metrics:has(> div:nth-child(3):last-child) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .report-metrics > div:nth-child(3):last-child { grid-column: 1/-1; }
+  .transaction-detail .detail-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .daybook-totals > div { padding: .85rem .6rem; }
   .daybook-totals strong { font-size: .95rem; }
   .daybook-totals small { font-size: .69rem; }
@@ -227,7 +321,7 @@
     padding: .75rem var(--panel-pad);
   }
   .daybook-table thead tr th { border: 0; padding: 0; }
-  .daybook-table thead tr th:first-child { display: flex; align-items: center; width: 1.25rem; }
+  .daybook-main .daybook-table thead tr th:first-child { display: flex; align-items: center; width: 1.25rem; padding: 0; }
   .daybook-table thead input { margin: 0; }
   .daybook-date th { box-sizing: border-box; width: 100%; }
   .daybook-table thead .numeric, .daybook-row .no-value { display: none; }

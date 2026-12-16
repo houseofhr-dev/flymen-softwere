@@ -1,25 +1,46 @@
 """Recycle existing records while protecting the ledger and linked staff accounts."""
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
-from django.db.models import Q
-from .models import Account, Staff, Event, Notice, Order, RecordChange
+from .models import Account, Staff, Event, Notice, Order, OrderReference, DaybookHidden, QuantityChange
 
 MODELS = {'account': Account, 'staff': Staff, 'event': Event, 'notice': Notice, 'order': Order}
+
+
+def order_blocker(order):
+    """Clearing a daybook row does not settle a bill. Always check actual receipts."""
+    from .production import active_bill
+    from .daybook import paid
+    bill = active_bill(order)
+    if bill or (order.posted and order.total):
+        if paid(order) != (bill.total if bill else order.total):
+            return 'Collect the full bill amount before deleting this order.'
+        return ''
+    if order.cutting_books.exists():
+        return 'Delete the cutting book before deleting this order.'
+    active = {f'transaction:{pk}' for pk in order.transactions.filter(void=False).values_list('pk', flat=True)}
+    if active and DaybookHidden.objects.filter(key__in=active).count() != len(active):
+        return 'Clear or reverse the remaining order transactions before deleting.'
+    return ''
+
+
+def retain_postings(order):
+    """Detach production links while keeping the original ledger amount, date and sort key."""
+    if order.bills.exists() or order.transactions.exists() or (order.posted and order.total):
+        ref = OrderReference.objects.create(
+            id=order.pk, number=order.number, title=order.title, customer=order.customer,
+            placed_on=order.placed_on, total=order.total if order.posted else 0,
+            quantity=order.quantity, updated_by=order.updated_by,
+        )
+        order.bills.update(order=None, order_reference=ref)
+        order.transactions.update(order=None, stage=None, cutting_book=None, order_reference=ref)
+    QuantityChange.objects.filter(book__order=order).delete()
 
 
 def deletion_reason(item):
     if not item.archived:
         return 'Move this record to the recycle bin first.'
     if isinstance(item, Order):
-        if item.transactions.exists() or item.bills.exists() or item.quantity is not None or item.unit_price is not None:
-            return 'Financial history is protected, including reversed entries. Restore the order to use it again.'
-        work_history = RecordChange.objects.filter(kind='order', record_id=item.pk).filter(
-            Q(action__startswith='production_stage.') | Q(action__startswith='cutting.') |
-            Q(action__startswith='quantity.') | Q(action__startswith='costing.') | Q(action__startswith='bill.') |
-            Q(action='save', description__startswith='Stage updated'))
-        if item.cutting_books.exists() or item.stages.exclude(state='pending').exists() or item.stages.exclude(notes='').exists() or item.stages.filter(quantity_changes__isnull=False).exists() or work_history.exists():
-            return 'Production history is protected. Restore the order to use it again.'
-        return ''
+        return order_blocker(item)
     account = item.account if isinstance(item, Staff) else item if isinstance(item, Account) else None
     if account:
         staff = item if isinstance(item, Staff) else getattr(account, 'staff_profile', None)
@@ -27,7 +48,7 @@ def deletion_reason(item):
             return 'Linked commission history. Restore this staff account to use it again.'
         if not account.archived:
             return 'Move the linked account to the recycle bin first.'
-        if account.orders.exists() or account.incoming.exists() or account.outgoing.exists() or account.opening_entries.exists():
+        if account.orders.exists() or account.order_references.exists() or account.incoming.exists() or account.outgoing.exists() or account.opening_entries.exists():
             return 'Linked financial history. Restore this record to use it again.'
         if account.opening_balance != 0:
             return 'Has an opening balance. Restore this record to review it.'
@@ -68,6 +89,7 @@ def remove(item, order_confirmed=False):
         if not order_confirmed:
             raise ValidationError('Delete orders individually with their order ID confirmation.')
         files = [(f.file.storage, f.file.name) for f in item.files.all()]
+        retain_postings(item)
         item.delete()
         # Never remove media before the database transaction succeeds.
         for storage, path in files:
@@ -92,7 +114,7 @@ def remove(item, order_confirmed=False):
 
 def move(item, trashed):
     account = item.account if isinstance(item, Staff) else item if isinstance(item, Account) else None
-    if account and trashed and account.orders.exclude(status__in=['delivered', 'cancelled']).exists():
+    if account and trashed and account.orders.exclude(bills__void=False).exclude(status__in=['delivered', 'cancelled']).exists():
         raise ValidationError('Finish or cancel active orders before moving this account to the recycle bin.')
     item.archived = trashed
     item.save(update_fields=['archived'])
@@ -128,6 +150,9 @@ def order_action(operation, data, actor):
         remove(item, order_confirmed=True)
         return f'Order permanently deleted · {number} · {reason}'
     item.require_active()
+    blocker = order_blocker(item)
+    if blocker:
+        raise ValidationError(blocker)
     item.deletion_reason = reason
     item.save(update_fields=['deletion_reason'])
     move(item, True)

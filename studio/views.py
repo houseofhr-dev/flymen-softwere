@@ -195,9 +195,9 @@ def export_transactions(request):
     response.write('\ufeff')
     writer = csv.writer(response)
     writer.writerow(['Number', 'Date', 'Type', 'From', 'To', 'Amount (INR)', 'Category', 'Order', 'Reference', 'Status', 'Notes'])
-    for row in Transaction.objects.select_related('from_account', 'to_account', 'order'):
+    for row in Transaction.objects.select_related('from_account', 'to_account', 'order', 'order_reference'):
         writer.writerow([safe_csv(v) for v in [row.number, row.date, row.kind, row.from_account.name if row.from_account_id else '',
-            row.to_account.name, row.amount, row.category, row.order.number if row.order else '', row.reference,
+            row.to_account.name, row.amount, row.category, row.order.number if row.order else row.order_reference.number if row.order_reference_id else '', row.reference,
             'Reversed' if row.void else 'Posted', row.notes]])
     from .accounts import opening_rows
     for row in opening_rows(Account.objects.prefetch_related('opening_entries')):
@@ -238,9 +238,14 @@ def export_staff(request):
         response = HttpResponse(content_type='text/csv; charset=utf-8')
         response.write('\ufeff')
         writer = csv.writer(response)
-        writer.writerow(['Name', 'Role', 'Phone', 'Email', 'Joined', 'Monthly salary (INR)', 'Username', 'Access'])
+        detail = bool(rows and 'assignments' in rows[0])
+        writer.writerow(['Name', 'Role', 'Phone', 'Email', 'Joined', 'Monthly salary (INR)', 'Username', 'Access']
+                        + (['Month', 'Paid (INR)', 'Assigned orders'] if detail else []))
         for row in rows:
-            writer.writerow([safe_csv(row[key]) for key in ('name', 'role', 'phone', 'email', 'joined_on', 'salary', 'username', 'access')])
+            values = [row[key] for key in ('name', 'role', 'phone', 'email', 'joined_on', 'salary', 'username', 'access')]
+            if detail:
+                values.extend([row['month'], row['paid'], ', '.join(o['number'] for o in row['assignments'])])
+            writer.writerow([safe_csv(v) for v in values])
         filename = 'flymen-staff.csv'
     else:
         response = HttpResponse(render_staff_pdf(rows), content_type='application/pdf')
@@ -254,10 +259,10 @@ def export_staff(request):
 @require_GET
 @owners_only
 def backup(request):
-    from .models import CuttingBook, QuantityChange, OrderBill, BillCommission, FabricColor, FabricPhoto, TransactionTag, TransactionRevision, DaybookHidden, BillAdjustment
+    from .models import CuttingBook, QuantityChange, OrderReference, OrderBill, BillCommission, FabricColor, FabricPhoto, TransactionTag, TransactionRevision, DaybookHidden, BillAdjustment
     with transaction.atomic():
         records = []
-        for model in (Workspace, AccountCategory, Account, OpeningEntry, Staff, StageDefinition, Order, OrderStage, OrderFile, FabricColor, FabricPhoto, CuttingBook, QuantityChange, OrderBill, BillCommission, TransactionTag, Transaction, TransactionRevision, DaybookHidden, BillAdjustment, Event, Notice, RecordChange, Activity):
+        for model in (Workspace, AccountCategory, Account, OpeningEntry, Staff, StageDefinition, Order, OrderStage, OrderFile, FabricColor, FabricPhoto, CuttingBook, QuantityChange, OrderReference, OrderBill, BillCommission, TransactionTag, Transaction, TransactionRevision, DaybookHidden, BillAdjustment, Event, Notice, RecordChange, Activity):
             records.extend(model.objects.filter(owner__isnull=True) if model in (Event, Notice, RecordChange) else model.objects.all())
         data = json.loads(serializers.serialize('json', records))
         for record in data:

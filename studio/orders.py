@@ -23,7 +23,11 @@ def details(order, staff=False):
     files = list(order.files.all())
     active = next((s for s in stages if s.state == 'active'), None)
     stage_name = active.name if active and order.status not in ('delivered', 'cancelled', 'ready', 'draft') else order_status_label(order, staff)
-    return {**production_details(order, staff), 'stage_name': stage_name,
+    production = production_details(order, staff)['production']
+    closed = production['quantities_locked']
+    if closed:
+        stage_name = 'Complete' if staff else production['bill']['status']
+    return {'production': production, 'production_closed': closed, 'stage_name': stage_name,
         'stages': [{'id': item.pk, 'definition': item.definition_id, 'name': item.name,
                     'code': item.code, 'position': position if staff else item.position, 'state': item.state,
                     'notes': item.notes, 'updated_by': item.updated_by, 'updated_at': item.updated_at}
@@ -47,6 +51,8 @@ def mutate(action, data, actor):
     if action == 'order_file.delete':
         item = record(OrderFile, data.get('id'))
         item.order.require_active()
+        from .production import editable_pricing
+        editable_pricing(item.order)
         order, storage, path = item.order, item.file.storage, item.file.name
         message = f'File removed · {order.number} · {item.name}'
         item.delete()

@@ -61,7 +61,7 @@
   }
   function dashboard(){
     const s=state.summary, bank=state.accounts.filter(a=>a.kind==='company'), recent=state.transactions.slice(0,5);
-    const upcoming=state.orders.filter(o=>!o.archived&&!['draft','delivered','cancelled'].includes(o.status)).sort((a,b)=>a.due_on.localeCompare(b.due_on)).slice(0,3);
+    const upcoming=state.orders.filter(o=>!o.archived&&!o.production_closed&&!['draft','delivered','cancelled'].includes(o.status)).sort((a,b)=>a.due_on.localeCompare(b.due_on)).slice(0,3);
     return heading('Dashboard','Here’s how things are looking at Flymen Clothing.',monthInput()+button('Add transaction','new-transaction','',true,'plus'))+
       `<section class="stats" aria-label="Financial overview">${stat('Available balance',money(s.balance),'Cash & bank','wallet')}${stat('Money in',money(s.receipts),monthText(selectedMonth),'receipt')}${stat('Money out',money(s.payments),monthText(selectedMonth),'transactions')}${stat('To collect',money(s.receivable),'Customer balances','accounts')}</section>
       <div class="dashboard-grid"><section class="panel"><div class="panel-head"><div><h2>Cash flow</h2></div><div class="chart-key"><span><b class="key-line"></b>In</span><span><b class="key-line grey"></b>Out</span></div></div><div class="panel-body">${cashChart()}<p class="chart-note">Net cash flow ${money(s.net)} · Internal transfers excluded</p></div></section>
@@ -72,10 +72,44 @@
   function accountsPage(){const id=location.hash.split('/')[1];return id?accountUI.page(id):accountUI.list();}
   function transactionsPage(){return transactionUI.page();}
   function ordersPage(){const id=location.hash.split('/')[1];return id?orderUI.detail(id):orderUI.list();}
+  function staffDetail(id){
+    const s=state.staff.find(row=>row.id===Number(id)&&!row.archived);
+    const back=`<div class="order-path"><a href="#staff">${icon('prev')}Staff</a></div>`;
+    if(!s)return back+heading('Staff member unavailable','');
+    const jobs=state.orders.filter(o=>!o.archived&&o.assigned_staff.includes(s.id)&&!['draft','cancelled'].includes(o.status));
+    const payments=state.transactions.filter(t=>t.to_account===s.account&&t.kind==='payment'&&!t.void&&t.date.startsWith(selectedMonth));
+    const link=`/export/staff/?id=${s.id}&amp;month=${selectedMonth}`;
+    const contact=[['Phone',s.phone],['Email',s.email],['Joined',dateText(s.joined_on,{year:'numeric'})],['Username',s.username],['Login',!s.has_login?'Not set':s.login_enabled?'Active':'Disabled']];
+    return back+heading(esc(s.name),'',monthInput()+`<div class="export-actions" role="group" aria-label="Export staff profile">
+      <a class="button" href="${link}">${icon('download')}Export PDF</a><a class="button" href="${link}&amp;format=csv" aria-label="Export CSV">CSV</a></div>`+
+      (state.profile.is_superuser?button('Manage staff','edit-staff',`data-id="${s.id}"`,true,'edit'):''))+
+      `<div class="staff-detail report-grid">
+        <div class="report-stack">
+          <section class="panel"><div class="panel-head"><h2>Pay & balance</h2><a class="text-link" href="#accounts/${s.account}">Account daybook</a></div>
+            <div class="report-metrics">
+              <div><small>Monthly salary</small><strong>${money(s.salary)}</strong></div>
+              <div><small>Paid · ${monthText(selectedMonth)}</small><strong class="tone-success">${money(s.paid)}</strong></div>
+              <div><small>Account balance</small><strong>${money(s.balance)}</strong></div>
+            </div>
+          </section>
+          <section class="panel"><div class="panel-head"><h2>Payments <small>${payments.length}</small></h2></div>
+            ${payments.map(t=>`<a class="report-entry" href="#transactions/${t.id}"><span>${esc(t.category)}<small>${dateText(t.date)} · ${esc(t.number)} · ${esc(t.from_name)}</small></span><strong>${money(t.amount)}</strong></a>`).join('')||'<p class="quiet-empty">No payments this month.</p>'}
+          </section>
+          <section class="panel"><div class="panel-head"><h2>Assigned orders <small>${jobs.length}</small></h2></div>
+            ${jobs.length?ordersTable(jobs):'<p class="quiet-empty">No assigned orders.</p>'}
+          </section>
+        </div>
+        <section class="panel staff-contact"><div class="panel-head"><span class="staff-avatar">${esc(initial(s.name))}</span><h2>${esc(s.role)}</h2></div>
+          <dl class="report-lines">${contact.map(([name,value])=>`<div><dt>${name}</dt><dd>${esc(value||'—')}</dd></div>`).join('')}</dl>
+          ${s.notes?`<p class="staff-notes detail-note">${esc(s.notes)}</p>`:''}
+        </section>
+      </div>`;
+  }
   function staffPage(){
+    const id=location.hash.split('/')[1];if(id)return staffDetail(id);
     const rows=state.staff.filter(s=>!s.archived&&matches(s,['name','role','phone']));
     return heading('Staff','The team behind every piece of Flymen Clothing.',monthInput()+`<div class="export-actions" role="group" aria-label="Export staff"><a class="button" href="/export/staff/?q=${encodeURIComponent(filters.search||'')}">${icon('download')}Export PDF</a><a class="button" href="/export/staff/?format=csv&q=${encodeURIComponent(filters.search||'')}" aria-label="Export CSV">CSV</a></div>`+(state.profile.is_superuser?button('Add staff','new-staff','',true,'plus'):''))+
-      `<div class="toolbar staff-search">${search('Search your team…')}<span class="muted">${rows.length} staff</span></div>${rows.length?`<div class="cards">${rows.map(s=>`<article class="staff-card"><div class="staff-top"><div class="staff-avatar">${esc(initial(s.name))}</div><div class="staff-identity"><h2>${esc(s.name)}</h2><p>${esc(s.role)}</p></div><span class="badge tone-success">${s.archived?'In recycle bin':'Active'}</span></div><div class="staff-data"><div><small>Monthly salary</small>${money(s.salary)}</div><div><small>Paid · ${dateText(selectedMonth+'-01',{day:undefined,month:'short'})}</small>${money(s.paid)}</div></div><div class="staff-actions"><button class="text-link" data-action="view-account" data-id="${s.account}">View payments</button><button class="text-link" data-action="edit-staff" data-id="${s.id}" ${state.profile.is_superuser?'':'disabled'}>Manage staff</button></div></article>`).join('')}</div>`:`<section class="panel">${empty('No staff yet','Add your first team member.',state.profile.is_superuser?'new-staff':'','Add staff','staff')}</section>`}<p class="chart-note salary-note">Salary is a reference. Record payments separately.</p>`;
+      `<div class="toolbar staff-search">${search('Search your team…')}<span class="muted">${rows.length} staff</span></div>${rows.length?`<div class="cards">${rows.map(s=>`<article class="staff-card"><a class="staff-top" href="#staff/${s.id}" aria-label="View ${esc(s.name)}"><div class="staff-avatar">${esc(initial(s.name))}</div><div class="staff-identity"><h2>${esc(s.name)}</h2><p>${esc(s.role)}</p></div><span class="badge tone-success">Active</span></a><div class="staff-data"><div><small>Monthly salary</small>${money(s.salary)}</div><div><small>Paid · ${dateText(selectedMonth+'-01',{day:undefined,month:'short'})}</small>${money(s.paid)}</div></div><div class="staff-actions"><a class="text-link" href="#staff/${s.id}">View details</a><button class="text-link" data-action="edit-staff" data-id="${s.id}" ${state.profile.is_superuser?'':'disabled'}>Manage staff</button></div></article>`).join('')}</div>`:`<section class="panel">${empty('No staff yet','Add your first team member.',state.profile.is_superuser?'new-staff':'','Add staff','staff')}</section>`}<p class="chart-note salary-note">Salary is a reference. Record payments separately.</p>`;
   }
   function calendarPage(){return planner.render();}
   function field(name,title,type='text',value='',extras=''){return `<div class="field ${type==='textarea'?'span-2':''}"><label for="field-${name}">${title}</label>${type==='textarea'?`<textarea id="field-${name}" name="${name}" ${extras}>${esc(value)}</textarea>`:`<input id="field-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extras}>`}</div>`;}

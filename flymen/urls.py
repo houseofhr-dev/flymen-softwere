@@ -16,6 +16,7 @@ urlpatterns = [
     path('order-files/<int:file_id>/', order_files.download, name='order_file_download'),
     path('export/accounts/', views.export_accounts, name='export_accounts'),
     path('export/orders/<int:order_id>/cutting/', production_export.cutting, name='export_cutting'),
+    path('export/orders/<int:order_id>/report/', production_export.report, name='export_order_report'),
     path('export/bills/<int:bill_id>/', production_export.bill, name='export_bill'),
     path('api/state/', views.state, name='state'),
     path('api/action/', views.action, name='action'),

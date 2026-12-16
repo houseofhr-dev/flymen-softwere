@@ -58,7 +58,8 @@ def save_account(data, actor):
     if previous:
         if previous.archived:
             raise ValidationError('Restore this account first.')
-        if (previous.orders.exists() or previous.incoming.exists() or previous.outgoing.exists() or hasattr(previous, 'staff_profile')) and data.get('kind') != previous.kind:
+        if (previous.orders.exists() or previous.order_references.exists() or previous.incoming.exists()
+                or previous.outgoing.exists() or hasattr(previous, 'staff_profile')) and data.get('kind') != previous.kind:
             raise ValidationError('The type of an account with history cannot be changed.')
         # Preserve fields omitted by older clients.
         data = {**{f: getattr(previous, f + '_id' if f == 'category' else f) for f in ('category', 'opening_description', 'pin_code', 'locality', 'district', 'state', 'address')}, **data}

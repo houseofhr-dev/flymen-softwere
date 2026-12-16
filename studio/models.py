@@ -128,6 +128,18 @@ class Order(AuditedRecord):
         return self.status not in ('draft', 'cancelled')
 
 
+class OrderReference(models.Model):
+    """Immutable journal identity after an order and its production data are removed."""
+    id = models.PositiveBigIntegerField(primary_key=True)
+    number = models.CharField(max_length=40, unique=True)
+    title = models.CharField(max_length=160)
+    customer = models.ForeignKey(Account, on_delete=models.PROTECT, related_name='order_references')
+    placed_on = models.DateField()
+    total = models.DecimalField(max_digits=24, decimal_places=2)
+    quantity = models.PositiveIntegerField(null=True)
+    updated_by = models.CharField(max_length=150)
+
+
 class Transaction(AuditedRecord):
     KINDS = [('receipt', 'Receipt'), ('payment', 'Payment'), ('transfer', 'Transfer'), ('credit', 'Credit / payable')]
     kind = models.CharField(max_length=12, choices=KINDS)
@@ -139,6 +151,7 @@ class Transaction(AuditedRecord):
     reference = models.CharField(max_length=120, blank=True)
     notes = models.TextField(max_length=2000, blank=True)
     order = models.ForeignKey(Order, null=True, blank=True, on_delete=models.PROTECT, related_name='transactions')
+    order_reference = models.ForeignKey(OrderReference, null=True, editable=False, on_delete=models.PROTECT, related_name='transactions')
     void = models.BooleanField(default=False)
     void_reason = models.CharField(max_length=240, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -303,7 +316,8 @@ class QuantityChange(AuditedRecord):
 
 
 class OrderBill(AuditedRecord):
-    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name='bills')
+    order = models.ForeignKey(Order, null=True, on_delete=models.PROTECT, related_name='bills')
+    order_reference = models.ForeignKey(OrderReference, null=True, editable=False, on_delete=models.PROTECT, related_name='bills')
     date = models.DateField(default=timezone.localdate)
     due_on = models.DateField(null=True, blank=True)
     quantity = models.PositiveIntegerField()
@@ -317,7 +331,15 @@ class OrderBill(AuditedRecord):
 
     class Meta:
         ordering = ['-id']
-        constraints = [models.UniqueConstraint(fields=['order'], condition=Q(void=False), name='one_active_order_bill')]
+        constraints = [
+            models.UniqueConstraint(fields=['order'], condition=Q(void=False), name='one_active_order_bill'),
+            models.CheckConstraint(condition=Q(order__isnull=False, order_reference__isnull=True) |
+                                   Q(order__isnull=True, order_reference__isnull=False), name='bill_has_one_order_source'),
+        ]
+
+    @property
+    def source(self):
+        return self.order or self.order_reference
 
     @property
     def number(self):

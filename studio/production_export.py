@@ -71,6 +71,23 @@ def cutting(request, order_id):
 @require_GET
 @api_auth
 @owners_only
+def report(request, order_id):
+    try:
+        order = Order.objects.select_related('customer').prefetch_related('bills', 'assigned_staff__account').get(pk=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse({'error': 'Order unavailable.'}, status=404)
+    if not active_bill(order):
+        return JsonResponse({'error': 'Apply the bill before exporting the order report.'}, status=400)
+    production = details(order)['production']
+    return pdf('studio/order_report_pdf.html', {
+        'order': order, 'bill': production['bill'], 'production': production,
+        'team': ', '.join(s.account.name for s in order.assigned_staff.all()),
+    }, f'flymen-order-report-{order.pk}.pdf')
+
+
+@require_GET
+@api_auth
+@owners_only
 def bill(request, bill_id):
     try:
         item = OrderBill.objects.select_related('order').get(pk=bill_id)

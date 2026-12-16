@@ -1,7 +1,27 @@
 {% extends "studio/export_base.html" %}
 {% block title %}Staff{% endblock %}
-{% block label %}Staff directory{% endblock %}
+{% block label %}{% if detail %}Staff profile{% else %}Staff directory{% endif %}{% endblock %}
 {% block content %}
+  {% if detail %}
+  <div class="heading"><div><h1>{{ detail.name }}</h1><p>{{ detail.role }}</p></div><p class="subtitle">{{ generated }}</p></div>
+  <div class="totals">
+    <div><small>Monthly salary</small><strong>INR {{ detail.salary }}</strong></div>
+    <div><small>Paid · {{ detail.month }}</small><strong>INR {{ detail.paid }}</strong></div>
+  </div>
+  <table>
+    <thead><tr><th>Joined</th><th>Username</th><th>Access</th></tr></thead>
+    <tbody><tr><td>{{ detail.joined_on|date:"d M Y" }}</td><td>{{ detail.username|default:"—" }}</td><td>{{ detail.access }}</td></tr>
+      <tr><th>Phone</th><td colspan="2">{{ detail.phone|default:"—" }}</td></tr>
+      <tr><th>Email</th><td colspan="2">{{ detail.email|default:"—" }}</td></tr></tbody>
+  </table>
+  <div class="heading"><h2>Assigned orders</h2><p>{{ detail.assignments|length }}</p></div>
+  <table>
+    <thead><tr><th>Order ID</th><th>Order</th><th>Created</th></tr></thead>
+    <tbody>{% for order in detail.assignments %}
+      <tr><td>{{ order.number }}</td><td>{{ order.title }}</td><td>{{ order.date|date:"d M Y" }}</td></tr>
+    {% empty %}<tr><td colspan="3">No assigned orders.</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}
   <div class="heading"><h1>Staff</h1><p class="subtitle">{{ rows|length }} record{{ rows|length|pluralize }}<br>{{ generated }}</p></div>
   <table>
     <colgroup><col style="width:25%"><col style="width:31%"><col style="width:22%"><col style="width:22%"></colgroup>
@@ -17,5 +37,6 @@
       {% empty %}<tr><td colspan="4">No matching staff.</td></tr>{% endfor %}
     </tbody>
   </table>
+  {% endif %}
   <p class="note">Monthly salary is a reference amount. Passwords are never included.</p>
 {% endblock %}

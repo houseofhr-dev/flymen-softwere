@@ -102,12 +102,84 @@ window.createFlymenProduction = function(h) {
   }
 
   function billingPanel(o) {
-    const p = o.production, b = p.bill;
-    return `<div class="production-section"><div class="production-section-head"><h3>${b ? esc(b.number) : 'Bill preview'}</h3><div class="heading-actions">${b ? `<a class="button" href="/export/bills/${b.id}/">Download bill</a><a class="button" href="#transactions/close/${b.id}">${b.closed?'Reopen bill':'Close bill'}</a>` + (!b.closed&&Number(b.pending)>0?button('Record receipt','production-receipt',attrs(o),true):'') : canWork(o)?priceButton(o)+button('Apply bill','apply-bill',attrs(o),true):''}</div></div>
-      ${b ? `<div class="bill-summary"><div><small>Billed</small><strong>${money(b.total)}</strong></div><div><small>Received</small><strong>${money(b.received)}</strong></div><div><small>Pending</small><strong>${money(b.pending)}</strong></div><div><small>${Number(b.pending)>0?'Unpaid for':'Status'}</small><strong>${Number(b.pending)>0?b.age_days+' days':'Paid'}</strong></div></div>
-        <p class="record-by">Applied ${dateText(b.date)} by ${esc(b.actor)}${b.due_on?' · Due '+dateText(b.due_on):''}${b.overdue_days?' · '+b.overdue_days+' days overdue':''}</p>${pricingTable(b.lines)}
-        <div class="stage-controls">${button('Reverse bill','reverse-bill',attrs(o,b))}</div>` : `${priceNote(p.pricing)}${pricingTable(p.pricing.lines)}<div class="production-total"><span>Bill total</span><strong>${money(p.pricing.total)}</strong></div><p class="record-by">Applying posts the customer charge and staff commission. Draft costing does not change balances.</p>${p.pricing.errors.length?`<p class="form-hint">${esc(p.pricing.errors.join(' '))}</p>`:''}`}
-      ${p.bill_history.length?`<details class="bill-history"><summary>Previous bills</summary>${p.bill_history.map(v=>`<p><a href="/export/bills/${v.id}/">${esc(v.number)}</a> · Reversed by ${esc(v.actor)} · ${esc(v.void_reason)}</p>`).join('')}</details>`:''}</div>`;
+    const price = o.production.pricing;
+    return `<div class="production-section">
+      <div class="production-section-head"><h3>Bill preview</h3><div class="heading-actions">${canWork(o)?priceButton(o)+button('Apply bill','apply-bill',attrs(o),true):''}</div></div>
+      ${priceNote(price)}${pricingTable(price.lines)}
+      <div class="production-total"><span>Bill total</span><strong>${money(price.total)}</strong></div>
+      <p class="record-by">Applying the bill closes production and posts the customer charge and staff commission.</p>
+      ${price.errors.length?`<p class="form-hint">${esc(price.errors.join(' '))}</p>`:''}
+      ${o.production.bill_history.length?`<details class="bill-history"><summary>Previous bills</summary>${o.production.bill_history.map(v=>`<p><a href="/export/bills/${v.id}/">${esc(v.number)}</a> · Reversed by ${esc(v.actor)} · ${esc(v.void_reason)}</p>`).join('')}</details>`:''}
+    </div>`;
+  }
+
+  function report(o) {
+    const p=o.production,b=p.bill, pending=b&&Number(b.pending)>0;
+    const date=d=>dateText(d,{year:'numeric'});
+    const metric=(name,value,tone='')=>`<div><small>${name}</small><strong class="${tone}">${value}</strong></div>`;
+    const row=(title,value)=>`<div><dt>${title}</dt><dd>${value}</dd></div>`;
+    const header=`<header class="order-top">
+      <div class="order-identity"><div class="order-path"><a href="#orders">${h.icon('prev')}Orders</a><span>${esc(o.number)}</span></div>
+        <div class="order-title"><h1>${esc(o.title)}</h1><span class="badge ${pending?b.overdue_days?'tone-danger':'tone-warning':'tone-success'}">${esc(o.stage_name)}</span></div>
+        <p class="record-by">${esc(o.customer_name)} · ${esc(o.assigned_names.join(', ')||'Unassigned')}</p>
+      </div>
+      <div class="heading-actions">
+        ${h.staff?(p.books.length?`<a class="button" href="/export/orders/${o.id}/cutting/">Production PDF</a>`:''):`
+          <a class="button" href="/export/bills/${b.id}/">Download bill</a>
+          <a class="button" href="/export/orders/${o.id}/report/">${h.icon('download')}Export report</a>
+          ${pending&&!b.closed?button('Record receipt','production-receipt',attrs(o),true,'plus'):''}`}
+      </div>
+    </header>`;
+    if(h.staff)return `<div class="order-detail order-report">${header}
+      <section class="panel"><div class="panel-head"><h2>Production summary</h2></div>
+        <div class="report-metrics">${metric('Expected pieces',p.books.length?p.expected:o.quantity)}${metric('Final pieces',p.books.length?p.final:o.quantity)}${metric('Change',sign(p.final-p.expected))}</div>
+      </section>
+      <section class="panel"><div class="panel-head"><h2>Finished products</h2></div>
+        <dl class="report-lines">${p.books.map(book=>row(esc(book.name),book.final+' pcs')).join('')||row(esc(o.title),o.quantity+' pcs')}</dl>
+      </section></div>`;
+    const age=pending?b.age_days+' day'+(b.age_days===1?'':'s'):b.paid_on?date(b.paid_on):money(b.write_off);
+    const expenses=p.expenses.filter(e=>!e.void);
+    return `<div class="order-detail order-report">${header}
+      <section class="panel">
+        <div class="panel-head"><h2>${esc(b.number)} · ${date(b.date)}</h2>
+          <div class="report-due">${b.due_on?'Due '+date(b.due_on):''}
+            ${b.overdue_days?`<span class="tone-danger">${b.overdue_days} day${b.overdue_days===1?'':'s'} overdue</span>`:''}
+          </div>
+        </div>
+        <div class="bill-summary report-metrics">
+          ${metric('Billed',money(b.total))}${metric('Received',money(b.received),'tone-success')}
+          ${metric('Balance due',money(b.pending),pending?'tone-danger':'')}
+          ${metric(pending?'Pending for':b.paid_on?'Paid on':'Written off',age)}
+        </div>
+      </section>
+      <div class="report-grid">
+        <div class="report-stack">
+          <section class="panel"><div class="panel-head"><h2>Products</h2><span>${b.quantity} pieces</span></div>
+            ${pricingTable(b.lines)}</section>
+          <section class="panel"><div class="panel-head"><h2>Receipts <small>${b.receipts.length}</small></h2></div>
+            ${b.receipts.map(r=>`<a class="report-entry" href="#transactions/${r.id}"><span>${esc(r.account)}<small>${date(r.date)} · ${esc(r.number)} · ${esc(r.actor)}</small></span><strong class="tone-success">${money(r.amount)}</strong></a>`).join('')||'<p class="quiet-empty">No receipts yet.</p>'}
+          </section>
+          <section class="panel"><div class="panel-head"><h2>Expenses <small>${expenses.length}</small></h2></div>
+            ${expenses.map(e=>`<a class="report-entry" href="#transactions/${e.id}"><span>${esc(e.to_name)}<small>${date(e.date)} · ${esc(e.number)} · ${e.payment_mode==='credit'?'Credit':'Cash'}</small></span><strong>${money(e.amount)}</strong></a>`).join('')||'<p class="quiet-empty">No expenses recorded.</p>'}
+          </section>
+        </div>
+        <div class="report-stack">
+          <section class="panel"><div class="panel-head"><h2>Cost summary</h2></div>
+            <dl class="report-lines">${row('Cash expenses',money(p.cash_total))}${row('Credit expenses',money(p.credit_total))}
+              ${row('Total expenses',money(p.expense_total))}${row('Included at billing',money(b.costed))}${row('Staff commission',money(b.commission))}
+            </dl>
+          </section>
+          <section class="panel"><div class="panel-head"><h2>Order details</h2></div>
+            <dl class="report-lines">${row('Ordered',date(o.placed_on))}${row('Expected pieces',p.books.length?p.expected:b.quantity)}${row('Final pieces',b.quantity)}${row('Billed by',esc(b.actor))}
+            </dl>
+            <div class="report-actions">
+              ${b.closed||pending?`<a class="button" href="#transactions/close/${b.id}">${b.closed?'Reopen bill':'Close bill'}</a>`:''}
+              ${!b.closed&&!b.receipts.length?button('Reverse bill','reverse-bill',attrs(o,b)):''}
+              ${b.fully_paid?button('Delete order','delete-order',`data-id="${o.id}"`,false,'trash'):''}
+            </div>
+          </section>
+        </div>
+      </div></div>`;
   }
 
   function stage(o, s) {
@@ -219,7 +291,7 @@ window.createFlymenProduction = function(h) {
     el.addEventListener('input',preview);el.addEventListener('change',preview);
     el.addEventListener('click',e=>{const t=e.target;if(t.matches('[data-add-extra]')){capture();extras.push({label:'',mode:'per_piece',amount:'0.00'});draw();}if(t.matches('[data-add-commission]')){capture();commissions.push({staff:'',rate:'0.00'});draw();}if(t.matches('[data-remove-extra]')){capture();extras.splice(Number(t.dataset.removeExtra),1);draw();}if(t.matches('[data-remove-commission]')){capture();commissions.splice(Number(t.dataset.removeCommission),1);draw();}});draw();
   }
-  function applyBill(orderId){const o=order(orderId),p=o.production.pricing;if(p.errors.length){notify(p.errors.join(' '));return;}formModal('Apply bill','bill.apply',field('date','Bill date','date',h.state().today,'required')+field('due_on','Payment due (optional)','date','','')+`<input type="hidden" name="order" value="${o.id}"><p class="span-2 form-hint">${p.quantity} pieces · ${money(p.total)} will be added to ${esc(o.customer_name)}’s balance. Commission becomes payable to the selected staff.</p>`);}
+  function applyBill(orderId){const o=order(orderId),p=o.production.pricing;if(p.errors.length){notify(p.errors.join(' '));return;}formModal('Apply bill','bill.apply',field('date','Bill date','date',h.state().today,'required')+field('due_on','Payment due (optional)','date','','')+`<input type="hidden" name="order" value="${o.id}"><p class="span-2 form-hint">${p.quantity} pieces · ${money(p.total)} will be added to ${esc(o.customer_name)}’s balance. Production will close and commission will become payable.</p>`);}
   function reason(title,action,id){formModal(title,action,field('reason','Reason','textarea','','required maxlength="240" rows="3"'),{id});}
   const actions={
     'add-stage-expense':t=>{location.hash='orders/'+t.dataset.order+'/expense/'+t.dataset.id;}, 'adjust-quantity':t=>quantityForm(t.dataset.order,t.dataset.id),
@@ -232,5 +304,5 @@ window.createFlymenProduction = function(h) {
     'production-stage-move':t=>{const o=order(t.dataset.order),s=o.stages.find(s=>s.id===Number(t.dataset.id));formModal('Move '+s.name,'production_stage.move',select('position','Position',o.stages.map((r,i)=>[i+1,`${i+1} · ${r.name}`]),s.position),s);},
     'production-transfer':t=>{const o=order(t.dataset.order),s=o.stages.find(s=>s.id===Number(t.dataset.id));formModal('Transfer work','production_stage.transfer',select('target','Move work to',o.stages.filter(v=>v.id!==s.id).map(v=>[v.id,`${v.position}. ${v.name}`]))+`<label class="span-2 checkbox-label"><input name="complete" type="checkbox" checked> Complete ${esc(s.name)}</label>`,s);},
   };
-  return {summary,stage,deadline,actions,expensePage,mount};
+  return {summary,stage,deadline,actions,expensePage,mount,report};
 };

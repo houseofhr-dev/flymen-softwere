@@ -117,9 +117,19 @@ window.createFlymenAccounts = function(h){
    if(!a)return heading('Account unavailable','',`<a class="button" href="#accounts">Accounts</a>`);
    const rows=a.ledger.filter(r=>(!f.from||r.date>=f.from)&&(!f.to||r.date<=f.to)&&matches(r,['description','actor','kind']));
    const dataId=`data-id="${a.id}"`;
+   const staff=h.state().staff.find(s=>s.account===a.id&&!s.archived);
    return `<div class="order-path"><a href="#accounts">${icon('prev')}Accounts</a><span>${esc(a.type_name)}</span></div>`+
-     heading(esc(a.name),'',button('Edit','edit-account',dataId)+button('Add transaction','account-transaction',dataId,true,'plus'))+
-     `<div class="account-overview">
+     heading(esc(a.name),'',(staff?`<a class="button" href="#staff/${staff.id}">Staff details</a>`:'')+
+       button('Edit','edit-account',dataId)+button('Add transaction','account-transaction',dataId,true,'plus'))+
+     `${a.sales?`<section class="panel customer-sales">
+         <div class="panel-head"><h2>Customer activity</h2><span>${dateText(h.state().today,{day:undefined,month:'long',year:'numeric'})}</span></div>
+         <div class="report-metrics">
+           <div><small>Billed orders</small><strong>${a.sales.orders}</strong></div>
+           <div><small>Pieces billed · All time</small><strong>${a.sales.pieces}</strong></div>
+           <div><small>Pieces billed · This month</small><strong>${a.sales.monthly}</strong></div>
+           <div><small>In production</small><strong>${a.sales.in_work||0}</strong></div>
+         </div></section>`:''}
+     <div class="account-overview">
        <section class="panel account-balances">
          <div class="detail-stats">
            <div><small>Current balance</small><strong class="balance-${balanceGroup(a.balance)}">${money(a.balance)}</strong></div>

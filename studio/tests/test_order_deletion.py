@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from studio.daybook import balances
 from studio.models import (Account, Staff, Order, OrderFile, Workspace, Transaction,
-                           CuttingBook, OrderBill, BillCommission, RecordChange)
+                           CuttingBook, OrderBill, BillCommission, RecordChange, OrderReference, QuantityChange)
 from studio.orders import seed_stages
 
 
@@ -75,12 +75,14 @@ class OrderDeletionTests(TestCase):
 
     def test_recycle_and_restore_preserve_ledger_bill_commission_stages_and_files(self):
         from studio.calendar_export import calendar_context
+        file = self.upload()
         book = CuttingBook.objects.create(order=self.order, name='Shirt', sizes=['M'], rows=[{'color': 'Product', 'weight': '1', 'quantities': {'M': 10}}])
         bill = OrderBill.objects.create(order=self.order, date=self.today, quantity=10, total=500, expense_total=100, snapshot={})
         BillCommission.objects.create(bill=bill, staff=self.staff, product_name='Shirt', quantity=10, rate=2, amount=20)
         Transaction.objects.create(order=self.order, stage=self.stage, kind='payment', from_account=self.bank, to_account=self.staff.account, amount=100)
         Transaction.objects.create(order=self.order, kind='receipt', from_account=self.customer, to_account=self.bank, amount=50)
-        file = self.upload()
+        self.assertEqual(self.post('order.trash', self.confirmation()).status_code, 400)
+        Transaction.objects.create(order=self.order, kind='receipt', from_account=self.customer, to_account=self.bank, amount=450)
         before_balances = balances()
         stages = list(self.order.stages.values())
         payments = list(self.order.transactions.values())
@@ -100,8 +102,7 @@ class OrderDeletionTests(TestCase):
         self.assertEqual(OrderBill.objects.get().total, Decimal('500'))
         self.assertEqual(BillCommission.objects.get().amount, Decimal('20'))
         row = next(r for r in state['recycle_bin'] if r['kind'] == 'order')
-        self.assertFalse(row['can_delete'])
-        self.assertEqual(self.post('order.delete', self.confirmation()).status_code, 400)
+        self.assertTrue(row['can_delete'])
         self.client.force_login(self.worker)
         worker_state = self.client.get('/api/staff/state/').json()
         self.assertEqual(worker_state['orders'], [])
@@ -114,16 +115,17 @@ class OrderDeletionTests(TestCase):
         self.assertEqual(response.status_code, 200)
         response.close()
         self.ok('order.restore', {'id': self.order.pk})
-        self.assertEqual(calendar_context(str(self.today)[:7], self.owner)['order_count'], 1)
+        self.assertEqual(calendar_context(str(self.today)[:7], self.owner)['order_count'], 0)
         self.assertEqual(balances(), before_balances)
         self.assertEqual(list(self.order.stages.values()), stages)
         self.assertTrue(Path(file.file.path).exists())
         self.assertTrue({'trash', 'restore'} <= set(RecordChange.objects.filter(kind='order', record_id=self.order.pk).values_list('action', flat=True)))
 
     def test_deleted_order_cannot_be_changed_through_production_or_daybook(self):
+        file = self.upload()
         bill = OrderBill.objects.create(order=self.order, date=self.today, quantity=1, total=100, expense_total=20, snapshot={})
         payment = Transaction.objects.create(order=self.order, stage=self.stage, kind='payment', from_account=self.bank, to_account=self.staff.account, amount=20)
-        file = self.upload()
+        Transaction.objects.create(order=self.order, kind='receipt', from_account=self.customer, to_account=self.bank, amount=100)
         self.ok('order.trash', self.confirmation())
         before = balances()
         for action, data in [
@@ -181,7 +183,7 @@ class OrderDeletionTests(TestCase):
         self.assertTrue(Path(file.file.path).exists())
         self.assertFalse(RecordChange.objects.filter(kind='order', record_id=self.order.pk, action='delete').exists())
 
-    def test_reversed_financial_and_production_history_cannot_be_erased(self):
+    def test_old_bin_entries_preserve_reversals_and_require_financial_clearance(self):
         for history in ('payment', 'bill', 'legacy', 'cutting', 'stage-note', 'stage-work'):
             with self.subTest(history=history):
                 order = Order.objects.create(title=history, customer=self.customer, due_on=self.today, pricing_mode='production', archived=True)
@@ -199,18 +201,105 @@ class OrderDeletionTests(TestCase):
                     order.stages.filter(code='cutting').update(notes='Production record')
                 else:
                     order.stages.filter(code='cutting').update(state='done')
-                response = self.post('order.delete', {'id': order.pk, 'confirm_number': order.number, 'reason': 'Cannot erase history'})
-                self.assertEqual(response.status_code, 400)
-                self.assertTrue(Order.objects.filter(pk=order.pk).exists())
+                response = self.post('order.delete', {'id': order.pk, 'confirm_number': order.number, 'reason': 'Duplicate'})
+                blocked = history in ('legacy', 'cutting')
+                self.assertEqual(response.status_code, 400 if blocked else 200)
+                self.assertEqual(Order.objects.filter(pk=order.pk).exists(), blocked)
+                if history == 'payment':
+                    self.assertTrue(Transaction.objects.filter(order_reference_id=order.pk, void=True).exists())
+                if history == 'bill':
+                    self.assertTrue(OrderBill.objects.filter(order_reference_id=order.pk, void=True).exists())
 
-    def test_resetting_a_stage_does_not_remove_history_protection(self):
+    def test_stage_history_remains_auditable_after_removing_cleared_order(self):
         self.ok('production_stage.save', {'id': self.stage.pk, 'state': 'active'})
         self.ok('production_stage.save', {'id': self.stage.pk, 'state': 'pending'})
         self.ok('order.trash', self.confirmation())
-        self.assertEqual(self.post('order.delete', self.confirmation()).status_code, 400)
+        self.ok('order.delete', self.confirmation())
+        self.assertTrue(RecordChange.objects.filter(record_id=self.order.pk, action='production_stage.save').exists())
 
-    def test_legacy_stage_updates_also_keep_history_protected(self):
+    def test_legacy_stage_updates_do_not_block_removing_empty_orders(self):
         self.ok('order_stage.save', {'id': self.stage.pk, 'state': 'active'})
         self.ok('order_stage.save', {'id': self.stage.pk, 'state': 'pending'})
         self.ok('order.trash', self.confirmation())
-        self.assertEqual(self.post('order.delete', self.confirmation()).status_code, 400)
+        self.ok('order.delete', self.confirmation())
+        self.assertFalse(Order.objects.filter(pk=self.order.pk).exists())
+
+    def test_confirmed_book_clear_keeps_expenses_and_financial_clearance_is_required(self):
+        book = CuttingBook.objects.create(order=self.order, name='Shirt', sizes=['M'],
+            rows=[{'color': 'Product', 'weight': '1', 'quantities': {'M': 5}}])
+        QuantityChange.objects.create(book=book, stage=self.stage, delta=-1, reason='Torn')
+        payment = Transaction.objects.create(order=self.order, stage=self.stage, cutting_book=book,
+            kind='payment', from_account=self.bank, to_account=self.staff.account, amount=35)
+        before = balances()
+        self.assertEqual(self.post('order.trash', self.confirmation()).status_code, 400)
+        data = {'order': self.order.pk, 'confirm_number': self.order.number}
+        self.assertEqual(self.post('cutting.clear', {'order': self.order.pk}).status_code, 400)
+        self.client.force_login(self.worker)
+        self.assertEqual(self.post('cutting.clear', data, staff=True).status_code, 403)
+        self.client.force_login(self.owner)
+        self.ok('cutting.clear', data)
+        payment.refresh_from_db()
+        self.assertIsNone(payment.cutting_book_id)
+        self.assertEqual(payment.order_id, self.order.pk)
+        self.assertFalse(self.order.cutting_books.exists())
+        self.assertEqual(self.post('order.trash', self.confirmation()).status_code, 400)
+        self.ok('daybook.clear', {'keys': [f'transaction:{payment.pk}']})
+        self.ok('order.trash', self.confirmation())
+        self.ok('order.delete', self.confirmation())
+        self.assertEqual(balances(), before)
+        self.assertFalse(Order.objects.filter(pk=self.order.pk).exists())
+
+    def test_fully_paid_order_can_be_removed_without_changing_any_ledger(self):
+        self.ok('cutting.save', {'order': self.order.pk, 'name': 'Navy shirt', 'sizes': ['M'],
+            'rows': [{'color': 'Product', 'weight': '1', 'quantities': {'M': 11}}]})
+        book = self.order.cutting_books.get()
+        self.ok('quantity.add', {'book': book.pk, 'stage': self.stage.pk, 'delta': -1, 'reason': 'Torn'})
+        Transaction.objects.create(order=self.order, stage=self.stage, cutting_book=book,
+            kind='payment', from_account=self.bank, to_account=self.staff.account, amount=100)
+        self.order.costing_commissions = [{'staff': self.staff.pk, 'rate': '2.00'}]
+        self.order.save()
+        url = f'/export/orders/{self.order.pk}/report/'
+        self.assertEqual(self.client.get(url).status_code, 400)
+        state = self.ok('bill.apply', {'order': self.order.pk, 'date': str(self.today)})
+        bill = self.order.bills.get()
+        self.assertEqual(bill.total, Decimal('120'))
+        self.assertTrue(state['orders'][0]['production_closed'])
+        self.assertEqual(state['summary']['active_orders'], 0)
+        self.assertEqual(state['orders'][0]['stage_name'], 'Payment due')
+        self.assertEqual(self.post('cutting.clear', {'order': self.order.pk, 'confirm_number': self.order.number}).status_code, 400)
+        self.assertEqual(self.post('order.trash', self.confirmation()).status_code, 400)
+        self.client.force_login(self.worker)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.owner)
+        receipt = {'order': self.order.pk, 'kind': 'receipt', 'from_account': self.customer.pk,
+                   'to_account': self.bank.pk, 'date': str(self.today), 'category': 'Deposit', 'amount': '20'}
+        state = self.ok('transaction.save', receipt)
+        self.assertEqual(state['orders'][0]['production']['bill']['pending'], '100.00')
+        self.ok('bill.close', {'id': bill.pk, 'write_off': True, 'reason': 'Adjustment'})
+        self.assertEqual(self.post('order.trash', self.confirmation()).status_code, 400)
+        self.ok('bill.reopen', {'id': bill.pk, 'reason': 'Collect balance'})
+        state = self.ok('transaction.save', {**receipt, 'amount': '100'})
+        self.assertEqual(state['orders'][0]['stage_name'], 'Closed')
+        self.assertTrue(state['orders'][0]['production']['bill']['fully_paid'])
+        self.assertEqual(self.client.get(url)['Content-Type'], 'application/pdf')
+        before = balances()
+        self.ok('order.trash', self.confirmation())
+        after = self.ok('order.delete', self.confirmation())
+        self.assertFalse(after['orders'])
+        self.assertFalse(after['recycle_bin'])
+        self.assertEqual(balances(), before)
+        self.assertEqual(state['accounts'], after['accounts'])
+        self.assertEqual(state['summary'], after['summary'])
+        self.assertFalse(Order.objects.exists())
+        self.assertFalse(QuantityChange.objects.exists())
+        self.assertEqual(OrderReference.objects.get().number, self.order.number)
+        self.assertEqual(BillCommission.objects.get().amount, Decimal('20'))
+        self.assertEqual(Transaction.objects.filter(order_reference_id=self.order.pk).count(), 3)
+        self.assertEqual(self.client.get(f'/export/bills/{bill.pk}/').status_code, 200)
+        self.assertEqual(self.post('transaction.void', {'id': Transaction.objects.first().pk, 'reason': 'Test'}).status_code, 400)
+        self.assertEqual(self.post('bill.void', {'id': bill.pk, 'reason': 'Test'}).status_code, 400)
+        self.assertEqual(self.post('bill.close', {'id': bill.pk, 'reason': 'Test'}).status_code, 400)
+        self.client.force_login(self.worker)
+        worker_state = self.client.get('/api/staff/state/').json()
+        self.assertFalse(worker_state['orders'])
+        self.assertEqual(worker_state['commissions'][0]['amount'], '20.00')
